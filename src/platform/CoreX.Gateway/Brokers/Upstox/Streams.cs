@@ -68,5 +68,10 @@
         await UpstoxWsClient.SubscribeAsync(["NSE_INDEX|Nifty 50"], UpstoxWSFeedV3.Mode.full, cancellationToken);
 
         logger.LogInformation("[PLATFORM] - Nifty subscription request sent.");
+
+        while (await UpstoxWsClient.ReceiveAsync(cancellationToken) is { } payload)
+        {
+            Console.WriteLine($"Received {payload.Length} bytes");
+        }
     }
 }
