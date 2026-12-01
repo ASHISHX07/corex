@@ -1,10 +1,10 @@
 ﻿internal class UpstoxDataStreams(
     HttpClient httpClient,
-    BrokerOptions brokerConfig
-    //ILogger<Upstox> logger
+    BrokerOptions brokerConfig,
+    ILogger<Upstox> logger
     ) : IMarketDataStreams
 {
-    private UpstoxWSFeedV3 UpstoxWsClient = new(httpClient, brokerConfig);
+    private UpstoxWSFeedV3 UpstoxWsClient = new(httpClient, brokerConfig, logger);
 
     public async Task GetQuoteAsync(string[] instruments, CancellationToken cancellationToken = default)
     {
@@ -28,11 +28,25 @@
 
     public async Task QuoteStreamAsync(string[] instruments, CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(brokerConfig.ApiPollIntervalMs));
+        if (instruments.Length is < 1 or > 500)
+            throw new ArgumentException("Upstox quotes require between 1 and 500 instruments per request.", nameof(instruments));
 
+        string keys = string.Join(",", instruments.Select(Uri.EscapeDataString));
+        string query = $"instrument_key={keys}";
+
+        UriBuilder uriBuilder = new(brokerConfig.BaseUri)
+        {
+            Path = brokerConfig.Endpoints.GetQuotes,
+            Query = query
+        };
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(brokerConfig.ApiPollIntervalMs));
         do
         {
-            await GetQuoteAsync(instruments, cancellationToken);
+            using var response = await httpClient.GetAsync(uriBuilder.Uri, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            var Quote = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxMarketQuoteResponse, cancellationToken);
         }
         while (await timer.WaitForNextTickAsync(cancellationToken));
     }
@@ -46,44 +60,13 @@
     {
         throw new NotImplementedException();
     }
-}
 
-internal class UpstoxWSFeedV3(HttpClient httpClient, BrokerOptions brokerConfig)
-{
-    
-    internal async Task GetWSDataFeedClientAsync(CancellationToken cancellationToken = default)
+    public async Task TestWsAsync(CancellationToken cancellationToken = default)
     {
-        var response = await httpClient.GetByteArrayAsync(brokerConfig.Endpoints.WsFeedAuthEndpoint, cancellationToken);
-        string? WsDataFeedUri = ExtractRedirectUri(response);
+        await UpstoxWsClient.ConnectAsync(cancellationToken);
 
-        if (string.IsNullOrEmpty(WsDataFeedUri))
-        {
-            throw new InvalidOperationException("[PLATFORM] - Failed to get Websocket authorized redirect Uri");
-        }
+        await UpstoxWsClient.SubscribeAsync(["NSE_INDEX|Nifty 50"], UpstoxWSFeedV3.Mode.full, cancellationToken);
 
-        using ClientWebSocket socket = new();
-        await socket.ConnectAsync(new Uri(WsDataFeedUri), cancellationToken);
-    }
-
-    internal async Task GetWsPortfolioFeedAsync(CancellationToken cancellationToken = default)
-    {
-        var response = await httpClient.GetByteArrayAsync(brokerConfig.Endpoints.WsPortfolioFeedAuthEndpoint, cancellationToken);
-        string? WsPortfolioFeedUri = ExtractRedirectUri(response);
-
-        using ClientWebSocket socket = new();
-    }
-
-    private string? ExtractRedirectUri(ReadOnlySpan<byte> utf8Json)
-    {
-        var reader = new Utf8JsonReader(utf8Json);
-        while(reader.Read())
-        {
-            if (reader.TokenType == JsonTokenType.PropertyName &&
-                reader.ValueTextEquals("authorized_redirect_uri"u8))
-            {
-                if (reader.Read() && reader.TokenType == JsonTokenType.String) return reader.GetString();
-            }
-        }
-        return null;
+        logger.LogInformation("[PLATFORM] - Nifty subscription request sent.");
     }
 }

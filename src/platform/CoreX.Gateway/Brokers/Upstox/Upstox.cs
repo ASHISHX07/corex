@@ -38,12 +38,14 @@ internal class Upstox(
             }
 
             _profileInfo = newProfile;
+
         }
 
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation("[PLATFORM] - Logged in as {Username}", _profileInfo.Data.Username);
         }
+        await Stream(cancellationToken);
     }
 
     public async Task<(HttpStatusCode? StatusCode, UpstoxProfileInfo? Profile)> TryGetProfileInfoAsync(CancellationToken cancellationToken = default)
@@ -100,7 +102,7 @@ internal class Upstox(
         foreach (string index in _brokerOptions.IndexInstrumentKeys.Distinct(StringComparer.Ordinal))
         {
             string cacheName = index.Replace("|", "-").Replace(" ", "");
-            string indexName = 
+            // string indexName = 
             string path = Path.Combine(_upstoxCachePath, $"{cacheName}.option-contracts.json");
             var upstoxInstruments = await JsonHandler.ReadJsonAsync(path, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
 
@@ -122,11 +124,11 @@ internal class Upstox(
                 var instruments = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
                 await JsonHandler.WriteJsonAsync(path, instruments, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
                 // indexInstruments.Add(instruments!);
-                indexInstruments.Add(index, )
+                // indexInstruments.Add(index, )
             }
             else
             {
-                indexInstruments.Add(
+                // indexInstruments.Add(
 
                 // indexInstruments.Add(upstoxInstruments);
             }
@@ -138,10 +140,12 @@ internal class Upstox(
     public async Task Stream(CancellationToken cancellationToken = default)
     {
         await GetOptionInstrumentsAsync(cancellationToken);
-        var stream = new UpstoxDataStreams(_httpclient, _brokerOptions);
+        var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
 
-        await stream.QuoteStreamAsync(["NSE_FO|76396"], cancellationToken);
+        await stream.TestWsAsync(cancellationToken);
 
+        // await stream.QuoteStreamAsync(["NSE_FO|76396"], cancellationToken);
 
+        
     }
 }
