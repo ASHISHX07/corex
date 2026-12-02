@@ -36,9 +36,7 @@ internal class Upstox(
                 throw new InvalidOperationException(
                     "[PLATFORM] - Failed to validate newly acquired Upstox token");
             }
-
             _profileInfo = newProfile;
-
         }
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -97,55 +95,77 @@ internal class Upstox(
 
     public async Task<Dictionary<string, UpstoxOptionContracts>> GetOptionInstrumentsAsync(CancellationToken cancellationToken = default)
     {
-        Dictionary<string, UpstoxOptionContracts> indexInstruments = new();
+        Dictionary<string, UpstoxOptionContracts> indexInstruments = new(StringComparer.Ordinal);
 
-        foreach (string index in _brokerOptions.IndexInstrumentKeys.Distinct(StringComparer.Ordinal))
+        foreach (string index in _brokerOptions.OptionChains.Keys)
         {
             string cacheName = index.Replace("|", "-").Replace(" ", "");
-            // string indexName = 
             string path = Path.Combine(_upstoxCachePath, $"{cacheName}.option-contracts.json");
-            var upstoxInstruments = await JsonHandler.ReadJsonAsync(path, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
+            var instruments = await JsonHandler.ReadJsonAsync(path, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
 
-            if (upstoxInstruments is null || !DateOnly.FromDateTime(upstoxInstruments.SavedAt.LocalDateTime).IsSameDay())
+            if (instruments is null || !DateOnly.FromDateTime(instruments.SavedAt.LocalDateTime).IsSameDay())
             {
-                string query = $"instrument_key={Uri.EscapeDataString(index)}";
                 var uriBuilder = new UriBuilder(_httpclient.BaseAddress!)
                 {
                     Path = _brokerOptions.Endpoints.OptionContracts,
-                    Query = query
+                    Query = $"instrument_key={Uri.EscapeDataString(index)}"
                 };
 
                 logger.LogInformation("[PLATFORM] - Getting upstox option contracts for {InstrumentKey}", index);
 
                 using var response = await _httpclient.GetAsync(uriBuilder.Uri, cancellationToken);
                 response.EnsureSuccessStatusCode();
-                logger.LogInformation("[PLATFORM] - Retrieved upstox option contracts for {InstrumentKey}", index);
 
-                var instruments = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
+                instruments = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken)
+                    ?? throw new JsonException("[PLATFORM] - Invalid option contract response");
+
                 await JsonHandler.WriteJsonAsync(path, instruments, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
-                // indexInstruments.Add(instruments!);
-                // indexInstruments.Add(index, )
-            }
-            else
-            {
-                // indexInstruments.Add(
 
-                // indexInstruments.Add(upstoxInstruments);
+                logger.LogInformation(
+                    "[PLATFORM] - Retrieved {Count} option contracts for {InstrumentKey}",
+                    instruments.Contracts.Count,
+                    index
+                );
             }
+            indexInstruments.Add(index, instruments);
         }
 
         return indexInstruments;
     }
 
+    private static UpstoxOptionWindow GetOptionWindow(
+        string underlying,
+        ILookup<DateOnly, UpstoxOptionContracts.Contract> contracts,
+        DateOnly expiry,
+        double spotPrice,
+        int window)
+    {
+        throw new NotImplementedException();
+    }
+
     public async Task Stream(CancellationToken cancellationToken = default)
     {
-        await GetOptionInstrumentsAsync(cancellationToken);
+        var instruments = await GetOptionInstrumentsAsync(cancellationToken);
+
+        var contractsByExpiry = instruments.ToDictionary(
+            x => x.Key,
+            x => x.Value.Contracts.ToLookup(c => c.Expiry),
+            StringComparer.Ordinal);
+
+        foreach (var (index, expiries) in contractsByExpiry)
+        {
+            Console.WriteLine(index);
+
+            foreach(var expiry in expiries.OrderBy(x => x.Key))
+            {
+                Console.WriteLine($"    {expiry.Key:dd-MM-yyyy}: {expiry.Count()} Contracts");
+            }
+        }
+        
         var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
 
         await stream.TestWsAsync(cancellationToken);
 
-        // await stream.QuoteStreamAsync(["NSE_FO|76396"], cancellationToken);
-
-        
+        // await stream.QuoteStreamAsync(["NSE_FO|76396"], cancellationToken);        
     }
 }

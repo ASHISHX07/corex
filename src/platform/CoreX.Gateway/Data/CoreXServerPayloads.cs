@@ -17,6 +17,7 @@
 [JsonSerializable(typeof(CoreXServerError))]
 [JsonSerializable(typeof(BrokerOptions))]
 [JsonSerializable(typeof(BrokerOptions.BrokerEndpoints))]
+[JsonSerializable(typeof(BrokerOptions.OptionConfig))]
 internal partial class CoreXServerPayloadJsonContext : JsonSerializerContext
 {
 }
@@ -86,8 +87,10 @@ internal sealed record CoreXServerError(
 internal sealed record BrokerOptions
 {
     public string BaseUri { get; set; } = string.Empty;
-    public string[] IndexInstrumentKeys { get; set; } = [];
     public BrokerEndpoints Endpoints { get; set; } = new();
+
+    public Dictionary<string, OptionConfig> OptionChains { get; set; } = new();
+
     public int ApiPollIntervalMs { get; set; }
 
     internal sealed class BrokerEndpoints
@@ -100,5 +103,11 @@ internal sealed record BrokerOptions
         public string WsFeedAuthEndpoint { get; set; } = string.Empty;
         public string PortfolioFeedEndpoint { get; set; } = string.Empty;
         public string WsPortfolioFeedAuthEndpoint { get; set; } = string.Empty;
+    }
+
+    internal sealed class OptionConfig
+    {
+        public int Window { get; set; } = default;
+        public string[] Expiry { get; set; } = [];
     }
 }

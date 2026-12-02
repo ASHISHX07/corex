@@ -45,7 +45,7 @@ internal sealed record UpstoxOptionContracts(
         [property: JsonPropertyName("expiry")] DateOnly Expiry,
         [property: JsonPropertyName("weekly")] bool IsWeekly,
         [property: JsonPropertyName("instrument_type")] string InstrumentType,
-        [property: JsonPropertyName("strike_price")] decimal StrikePrice
+        [property: JsonPropertyName("strike_price")] double StrikePrice
     );
 }
 
@@ -104,3 +104,21 @@ internal sealed record UpstoxMarketQuoteResponse(
         [property: JsonPropertyName("orders")] int Orders
     );
 }
+
+internal sealed record UpstoxOptionWindow(
+    string UnderlyingInstrumentKey,
+    DateOnly Expiry,
+    decimal AtmStrike,
+    int Window,
+    IReadOnlyList<UpstoxOptionContracts.Contract> Contracts,
+    UpstoxWSFeedV3.Mode Mode = UpstoxWSFeedV3.Mode.full)
+{
+    public int Count => Contracts.Count;
+}
+// {
+//     public required string UnderlyingInstrumentKey { get; set; }
+//     public required DateOnly Expiry { get; set; }
+//     public required double AtmStrike { get; set; }
+//     public required int Window { get; set; }
+//     public required IReadOnlyList<string> Contracts { get; set; }
+// }
