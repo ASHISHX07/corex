@@ -108,7 +108,7 @@ internal sealed record UpstoxMarketQuoteResponse(
 internal sealed record UpstoxOptionWindow(
     string UnderlyingInstrumentKey,
     DateOnly Expiry,
-    decimal AtmStrike,
+    double AtmStrike,
     int Window,
     IReadOnlyList<UpstoxOptionContracts.Contract> Contracts,
     UpstoxWSFeedV3.Mode Mode = UpstoxWSFeedV3.Mode.full)

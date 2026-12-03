@@ -133,38 +133,131 @@ internal class Upstox(
         return indexInstruments;
     }
 
-    private static UpstoxOptionWindow GetOptionWindow(
+    private static List<UpstoxOptionWindow> GetOptionWindows(
         string underlying,
-        ILookup<DateOnly, UpstoxOptionContracts.Contract> contracts,
-        DateOnly expiry,
+        UpstoxOptionContracts contracts,
+        string[] expiries,
         double spotPrice,
         int window)
     {
-        throw new NotImplementedException();
+        if (!double.IsFinite(spotPrice) || spotPrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(spotPrice));
+
+        // Group contracts by expiry
+        var contractsByExpiry = contracts.Contracts
+            .ToLookup(x => x.Expiry);
+
+        var expiryGroups = contractsByExpiry
+            .OrderBy(x => x.Key)
+            .ToArray();
+
+        // Map relative expiries to actual dates
+        string[] weekly  = [ "current_week", "next_week", "far_week" ];
+        string[] monthly = [ "current_month", "next_month", "far_month" ];
+
+        Dictionary<string, DateOnly> expiryMap = new(StringComparer.OrdinalIgnoreCase);
+
+        if (contracts.Contracts.Any(x => x.IsWeekly))
+        {
+            foreach (var (key, date) in weekly.Zip(expiryGroups.Select(x => x.Key)))
+                expiryMap.Add(key, date);
+        }
+
+        foreach (var (key, date) in monthly.Zip(expiryGroups.Where(x => x.Any(c => !c.IsWeekly)).Select(x => x.Key)))
+            expiryMap.Add(key, date);
+
+        
+        // Resolve and deduplicate requested expiries
+        var selectedExpiries = expiries
+            .Select(x => expiryMap[x])
+            .Distinct();
+
+        List<UpstoxOptionWindow> windows = [];
+
+        foreach (DateOnly expiry in selectedExpiries)
+        {
+            var expiryContracts = contractsByExpiry[expiry];
+
+            // Get sorted, unique strikes
+            var strikes = expiryContracts
+                .Select(x => x.StrikePrice)
+                .Distinct()
+                .Order()
+                .ToArray();
+
+            // Locate the nearest ATM strike
+            int atmIndex = Array.BinarySearch(strikes, spotPrice);
+
+            if (atmIndex < 0)
+            {
+                int insertionIndex = ~atmIndex;
+
+                int lower = Math.Max(0, insertionIndex - 1);
+                int upper = Math.Min(strikes.Length - 1, insertionIndex);
+
+                atmIndex = Math.Abs(strikes[lower] - spotPrice) <= Math.Abs(strikes[upper] - spotPrice) ? lower : upper;
+            }
+            
+            double atmStrike = strikes[atmIndex];
+
+            int start = Math.Max(0, atmIndex - window);
+            int end = Math.Min(strikes.Length - 1, atmIndex + window);
+
+            double lowerStrike = strikes[start];
+            double upperStrike = strikes[end];
+
+            var selectedContracts = expiryContracts
+                .Where(x => x.StrikePrice >= lowerStrike && x.StrikePrice <= upperStrike).ToArray();
+
+            windows.Add(new UpstoxOptionWindow(
+                underlying,
+                expiry,
+                atmStrike,
+                window,
+                selectedContracts
+            ));
+        }
+
+        return windows;   
     }
 
     public async Task Stream(CancellationToken cancellationToken = default)
     {
         var instruments = await GetOptionInstrumentsAsync(cancellationToken);
+        var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
+        
 
-        var contractsByExpiry = instruments.ToDictionary(
-            x => x.Key,
-            x => x.Value.Contracts.ToLookup(c => c.Expiry),
-            StringComparer.Ordinal);
-
-        foreach (var (index, expiries) in contractsByExpiry)
+        foreach (var (underlying, contracts) in instruments)
         {
-            Console.WriteLine(index);
+            
 
-            foreach(var expiry in expiries.OrderBy(x => x.Key))
+            var config = _brokerOptions.OptionChains[underlying];
+
+            double spotPrice = underlying switch
             {
-                Console.WriteLine($"    {expiry.Key:dd-MM-yyyy}: {expiry.Count()} Contracts");
+                "NSE_INDEX|Nifty 50" => 26073.45,
+                "NSE_INDEX|Nifty Bank" => 59823.15,
+                _ => throw new InvalidOperationException("Unknown underlying")
+            };
+
+            var windows = GetOptionWindows(
+                underlying,
+                contracts,
+                config.Expiry,
+                spotPrice,
+                config.Window);
+
+            foreach (var optionWindow in windows)
+            {
+                Console.WriteLine(
+                    $"{optionWindow.UnderlyingInstrumentKey} | " +
+                    $"{optionWindow.Expiry:dd-MM-yyyy} | " +
+                    $"ATM: {optionWindow.AtmStrike} | " +
+                    $"Contracts: {optionWindow.Count}");
             }
         }
-        
-        var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
 
-        await stream.TestWsAsync(cancellationToken);
+        // await stream.TestWsAsync(cancellationToken);
 
         // await stream.QuoteStreamAsync(["NSE_FO|76396"], cancellationToken);        
     }
