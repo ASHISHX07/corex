@@ -105,20 +105,151 @@ internal sealed record UpstoxMarketQuoteResponse(
     );
 }
 
-internal sealed record UpstoxOptionWindow(
-    string UnderlyingInstrumentKey,
-    DateOnly Expiry,
-    double AtmStrike,
-    int Window,
-    IReadOnlyList<UpstoxOptionContracts.Contract> Contracts,
-    UpstoxWSFeedV3.Mode Mode = UpstoxWSFeedV3.Mode.full)
+internal sealed class UpstoxOptionsWindow
 {
-    public int Count => Contracts.Count;
+    internal readonly record struct Strike(double StrikePrice, string? CE, string? PE);
+
+    private readonly Strike[] _strikes;
+
+    public string UnderlyingInstrument { get; }
+    public DateOnly Expiry { get; }
+    public int Window { get; }
+    public UpstoxWSFeedV3.Mode Mode { get; }
+
+    public int AtmIndex { get; private set; }
+    
+    public double AtmStrike =>_strikes[AtmIndex].StrikePrice;
+    public int Start => Math.Max(0, AtmIndex - Window);
+    public int End => AtmIndex + Math.Min(Window, _strikes.Length - 1 - AtmIndex);
+    public int TotalStrikes => _strikes.Length;
+    public int StrikeCount => End - Start + 1;
+    public ReadOnlySpan<Strike> ActiveStrikes => _strikes.AsSpan(Start, StrikeCount);
+
+    public UpstoxOptionsWindow(
+        string underLyingInstrumentKey,
+        DateOnly expiry,
+        IEnumerable<UpstoxOptionContracts.Contract> contracts,
+        double spotPrice,
+        int window,
+        UpstoxWSFeedV3.Mode mode = UpstoxWSFeedV3.Mode.full
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(window);
+
+        UnderlyingInstrument = underLyingInstrumentKey;
+        Expiry = expiry;
+        Window = window;
+        Mode = mode;
+
+        _strikes = contracts
+            .GroupBy(x => x.StrikePrice)
+            .OrderBy(x => x.Key)
+            .Select(x => new Strike(
+                x.Key,
+                x.SingleOrDefault(c => c.InstrumentType == "CE")?.InstrumentKey,
+                x.SingleOrDefault(c => c.InstrumentType == "PE")?.InstrumentKey
+            )).ToArray();
+
+        if (_strikes.Length == 0)
+            throw new ArgumentException("[PLATFORM] - Option catalogue cannot be empty.", nameof(contracts));
+
+        AtmIndex = FindAtmIndex(spotPrice);
+    }
+
+    public int Count
+    {
+        get
+        {
+            int count = 0;
+
+            foreach (ref readonly var strike in ActiveStrikes)
+            {
+                if (strike.CE is not null) count++;
+                if (strike.PE is not null) count++;
+            }
+
+            return count;
+        }
+    }
+
+    public (ReadOnlyMemory<Strike> Entering, ReadOnlyMemory<Strike> Leaving) UpdateWindow(double spotPrice)
+    {
+        int newAtmIndex = FindAtmIndex(spotPrice);
+
+        if (newAtmIndex == AtmIndex) return default;
+
+        int oldStart = Start;
+        int oldEnd = End;
+        int oldAtmIndex = AtmIndex;
+
+        AtmIndex = newAtmIndex;
+
+        int newStart = Start;
+        int newEnd = End;
+
+        if (newAtmIndex > oldAtmIndex)
+        {
+            // Window shifted right
+            int leavingEnd = Math.Min(newStart, oldEnd + 1);
+            int enteringStart = Math.Max(oldEnd + 1, newStart);
+
+            return (
+                _strikes.AsMemory(enteringStart, newEnd - enteringStart + 1),
+                _strikes.AsMemory(oldStart, leavingEnd - oldStart)
+            );
+        }
+        else
+        {
+            // Window shifted left
+            int enteringEnd = Math.Min(oldStart, newEnd + 1);
+            int leavingStart = Math.Max(newEnd + 1, oldStart);
+
+            return (
+                _strikes.AsMemory(newStart, enteringEnd - newStart),
+                _strikes.AsMemory(leavingStart, oldEnd - leavingStart + 1)
+            );
+        }
+    }
+
+    private int FindAtmIndex(double spotPrice)
+    {
+        if (!double.IsFinite(spotPrice) || spotPrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(spotPrice));
+
+        int low = 0;
+        int high = _strikes.Length;
+
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+
+            if (_strikes[mid].StrikePrice < spotPrice)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+
+        int lower = Math.Max(0, low - 1);
+        int upper = Math.Min(_strikes.Length - 1, low);
+
+        return Math.Abs(_strikes[lower].StrikePrice - spotPrice)
+            <= Math.Abs(_strikes[upper].StrikePrice - spotPrice)
+                ? lower
+                : upper;
+    }
+
+    public string[] GetInstrumentKeys()
+    {
+        string[] keys = new string[Count];
+
+        int index = 0;
+
+        foreach (ref readonly var strike in ActiveStrikes)
+        {
+            if (strike.CE is not null) keys[index++] = strike.CE;
+            if (strike.PE is not null) keys[index++] = strike.PE;
+        }
+
+        return keys;
+    }
 }
-// {
-//     public required string UnderlyingInstrumentKey { get; set; }
-//     public required DateOnly Expiry { get; set; }
-//     public required double AtmStrike { get; set; }
-//     public required int Window { get; set; }
-//     public required IReadOnlyList<string> Contracts { get; set; }
-// }
