@@ -7,6 +7,8 @@
 [JsonSerializable(typeof(UpstoxOptionContracts))]
 [JsonSerializable(typeof(UpstoxOptionContracts.Contract))]
 [JsonSerializable(typeof(UpstoxMarketQuoteResponse))]
+[JsonSerializable(typeof(UpstoxLtpResponse))]
+[JsonSerializable(typeof(UpstoxLtpResponse.LtpcData))]
 internal partial class UpstoxResponseJsonContext : JsonSerializerContext
 {
 }
@@ -105,41 +107,54 @@ internal sealed record UpstoxMarketQuoteResponse(
     );
 }
 
+internal sealed record UpstoxLtpResponse(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("data")] Dictionary<string, UpstoxLtpResponse.LtpcData> Data
+)
+{
+    internal sealed record LtpcData(
+        [property: JsonPropertyName("last_price")] double Ltp,
+        [property: JsonPropertyName("instrument_token")] string InstrumentKey,
+        [property: JsonPropertyName("ltq")] int Ltq,
+        [property: JsonPropertyName("volume")] long Volume,
+        [property: JsonPropertyName("cp")] float Cp
+    );
+}
+
 internal sealed class UpstoxOptionsWindow
 {
-    internal readonly record struct Strike(double StrikePrice, string? CE, string? PE);
-
+    internal readonly record struct Strike(double StrikePrice, string? CE, String? PE);
     private readonly Strike[] _strikes;
 
+    // ---------- METADATA ----------
     public string UnderlyingInstrument { get; }
     public DateOnly Expiry { get; }
     public int Window { get; }
-    public UpstoxWSFeedV3.Mode Mode { get; }
 
+    // ---------- ATM STATE ----------
     public int AtmIndex { get; private set; }
-    
-    public double AtmStrike =>_strikes[AtmIndex].StrikePrice;
+    public double LowerBoundary => AtmIndex == 0 ? double.NegativeInfinity : MidPoint(AtmIndex - 1);
+    public double UpperBoundary => AtmIndex == _strikes.Length - 1 ? double.PositiveInfinity : MidPoint(AtmIndex);
+
+    // ---------- WINDOW STATE ----------
     public int Start => Math.Max(0, AtmIndex - Window);
-    public int End => AtmIndex + Math.Min(Window, _strikes.Length - 1 - AtmIndex);
+    public int End => AtmIndex + Math.Min(Window, _strikes.Length - 1 - AtmIndex) + 1;
     public int TotalStrikes => _strikes.Length;
-    public int StrikeCount => End - Start + 1;
+    public int StrikeCount => End - Start;
     public ReadOnlySpan<Strike> ActiveStrikes => _strikes.AsSpan(Start, StrikeCount);
 
     public UpstoxOptionsWindow(
-        string underLyingInstrumentKey,
+        string underlyingInstrumentKey,
         DateOnly expiry,
         IEnumerable<UpstoxOptionContracts.Contract> contracts,
         double spotPrice,
-        int window,
-        UpstoxWSFeedV3.Mode mode = UpstoxWSFeedV3.Mode.full
-    )
+        int window)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(window);
 
-        UnderlyingInstrument = underLyingInstrumentKey;
+        UnderlyingInstrument = underlyingInstrumentKey;
         Expiry = expiry;
         Window = window;
-        Mode = mode;
 
         _strikes = contracts
             .GroupBy(x => x.StrikePrice)
@@ -153,63 +168,49 @@ internal sealed class UpstoxOptionsWindow
         if (_strikes.Length == 0)
             throw new ArgumentException("[PLATFORM] - Option catalogue cannot be empty.", nameof(contracts));
 
+        foreach (ref readonly var strike in _strikes.AsSpan())
+            if (!double.IsFinite(strike.StrikePrice) || strike.StrikePrice <= 0)
+                throw new ArgumentException("[PLATFORM] - Invalid strike price in option catalogue.", nameof(contracts));
+
         AtmIndex = FindAtmIndex(spotPrice);
     }
 
-    public int Count
-    {
-        get
-        {
-            int count = 0;
-
-            foreach (ref readonly var strike in ActiveStrikes)
-            {
-                if (strike.CE is not null) count++;
-                if (strike.PE is not null) count++;
-            }
-
-            return count;
-        }
-    }
-
+    // ---------- WINDOW MANAGEMENT ----------
     public (ReadOnlyMemory<Strike> Entering, ReadOnlyMemory<Strike> Leaving) UpdateWindow(double spotPrice)
     {
         int newAtmIndex = FindAtmIndex(spotPrice);
 
-        if (newAtmIndex == AtmIndex) return default;
+        if (newAtmIndex == AtmIndex)
+            return default;
 
         int oldStart = Start;
         int oldEnd = End;
-        int oldAtmIndex = AtmIndex;
+
+        bool movingRight = newAtmIndex > AtmIndex;
 
         AtmIndex = newAtmIndex;
 
-        int newStart = Start;
-        int newEnd = End;
+        int start = Start;
+        int end = End;
 
-        if (newAtmIndex > oldAtmIndex)
+        ReadOnlyMemory<Strike> strikes = _strikes;
+
+        if (movingRight)
         {
-            // Window shifted right
-            int leavingEnd = Math.Min(newStart, oldEnd + 1);
-            int enteringStart = Math.Max(oldEnd + 1, newStart);
-
             return (
-                _strikes.AsMemory(enteringStart, newEnd - enteringStart + 1),
-                _strikes.AsMemory(oldStart, leavingEnd - oldStart)
+                strikes[Math.Max(oldEnd, start)..end],
+                strikes[oldStart..Math.Min(start, oldEnd)]
             );
         }
-        else
-        {
-            // Window shifted left
-            int enteringEnd = Math.Min(oldStart, newEnd + 1);
-            int leavingStart = Math.Max(newEnd + 1, oldStart);
 
-            return (
-                _strikes.AsMemory(newStart, enteringEnd - newStart),
-                _strikes.AsMemory(leavingStart, oldEnd - leavingStart + 1)
-            );
-        }
+        return (
+            strikes[start..Math.Min(oldStart, end)],
+            strikes[Math.Max(end, oldStart)..oldEnd]
+        );
     }
+
+    private double MidPoint(int left) =>
+        (_strikes[left].StrikePrice + _strikes[left + 1].StrikePrice) * 0.5;
 
     private int FindAtmIndex(double spotPrice)
     {
@@ -217,7 +218,7 @@ internal sealed class UpstoxOptionsWindow
             throw new ArgumentOutOfRangeException(nameof(spotPrice));
 
         int low = 0;
-        int high = _strikes.Length;
+        int high = _strikes.Length - 1;
 
         while (low < high)
         {
@@ -225,31 +226,11 @@ internal sealed class UpstoxOptionsWindow
 
             if (_strikes[mid].StrikePrice < spotPrice)
                 low = mid + 1;
-            else
-                high = mid;
+            else high = mid;
         }
+        if (low == 0)
+            return 0;
 
-        int lower = Math.Max(0, low - 1);
-        int upper = Math.Min(_strikes.Length - 1, low);
-
-        return Math.Abs(_strikes[lower].StrikePrice - spotPrice)
-            <= Math.Abs(_strikes[upper].StrikePrice - spotPrice)
-                ? lower
-                : upper;
-    }
-
-    public string[] GetInstrumentKeys()
-    {
-        string[] keys = new string[Count];
-
-        int index = 0;
-
-        foreach (ref readonly var strike in ActiveStrikes)
-        {
-            if (strike.CE is not null) keys[index++] = strike.CE;
-            if (strike.PE is not null) keys[index++] = strike.PE;
-        }
-
-        return keys;
+        return spotPrice <= MidPoint(low - 1) ? low - 1 : low;
     }
 }

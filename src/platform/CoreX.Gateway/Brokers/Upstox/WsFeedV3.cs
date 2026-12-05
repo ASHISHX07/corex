@@ -20,7 +20,9 @@ internal class UpstoxWSFeedV3(
         full_d30
     }
     private int symbolUpdateCounts = 0;
-    private readonly ArrayBufferWriter<byte> _receiveBuffer = new();
+    private Utf8JsonWriter? _sendWriter;
+    private readonly ArrayBufferWriter<byte> _sendBuffer = new(64 * 1024);
+    private readonly ArrayBufferWriter<byte> _receiveBuffer = new(1024 * 1024);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     /// <summary>
@@ -154,36 +156,12 @@ internal class UpstoxWSFeedV3(
     
     private async Task SendCommandAsync(
         string method,
-        IReadOnlyCollection<string>
-        instruments, Mode? mode,
+        IReadOnlyCollection<string> instruments,
+        Mode? mode,
         CancellationToken cancellationToken = default)
     {
         if (instruments.Count == 0)
             throw new ArgumentException("[PLATFORM] - No instruments provided.", nameof(instruments));
-
-        var buffer = new ArrayBufferWriter<byte>();
-
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-
-            writer.WriteString("guid", Guid.NewGuid().ToString("N"));
-            writer.WriteString("method", method);
-
-            writer.WriteStartObject("data");
-
-            if (mode.HasValue)
-                writer.WriteString("mode", mode.Value.ToString());
-
-            writer.WriteStartArray("instrumentKeys");
-
-            foreach (var instrument in instruments)
-                writer.WriteStringValue(instrument);
-
-            writer.WriteEndArray();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-        }
 
         await _sendLock.WaitAsync(cancellationToken);
 
@@ -192,7 +170,13 @@ internal class UpstoxWSFeedV3(
             if (_socket is not { State: WebSocketState.Open } socket)
                 throw new InvalidOperationException("[PLATFORM] - WebSocket is not connected");
 
-            await socket.SendAsync(buffer.WrittenMemory, WebSocketMessageType.Binary, endOfMessage: true, cancellationToken);
+            WriteCommand(method, instruments, mode);
+
+            await socket.SendAsync(
+                _sendBuffer.WrittenMemory,
+                WebSocketMessageType.Binary,
+                endOfMessage: true,
+                cancellationToken);
 
             logger.LogInformation(
                 "[PLATFORM] - {Method} request sent for {Count} instrument(S), Mode: {Mode}, Update #{Update}",
@@ -205,6 +189,51 @@ internal class UpstoxWSFeedV3(
         {
             _sendLock.Release();
         }
+    }
+
+    private void WriteCommand(string method, IReadOnlyCollection<string> instruments, Mode? mode)
+    {
+        _sendBuffer.ResetWrittenCount();
+
+        if (_sendWriter is null)
+            _sendWriter = new Utf8JsonWriter(_sendBuffer);
+        else
+            _sendWriter.Reset(_sendBuffer);
+
+        var writer = _sendWriter;
+
+        Span<char> guid = stackalloc char[32];
+        Guid.NewGuid().TryFormat(guid, out int written, "N");
+
+        writer.WriteStartObject();
+        writer.WriteString("guid"u8, guid[..written]);
+        writer.WriteString("method"u8, method);
+
+        writer.WriteStartObject("data"u8);
+
+        if (mode.HasValue)
+        {
+            writer.WriteString("mode"u8, mode.Value switch
+            {
+                Mode.ltpc          => "ltpc",
+                Mode.option_greeks => "option_greeks",
+                Mode.full          => "full",
+                Mode.full_d30      => "full_d30",
+
+                _ => throw new ArgumentOutOfRangeException(nameof(mode))
+            });
+        }
+
+        writer.WriteStartArray("instrumentKeys"u8);
+
+        foreach (var instrument in instruments)
+            writer.WriteStringValue(instrument);
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+
+        writer.Flush();
     }
 
     private static string? ExtractRedirectUri(ReadOnlySpan<byte> utf8Json)
@@ -225,6 +254,9 @@ internal class UpstoxWSFeedV3(
     {
         _socket?.Dispose();
         _socket = null;
+
+        _sendWriter?.Reset();
+        _sendWriter?.Dispose();
 
         _sendLock.Dispose();
     }

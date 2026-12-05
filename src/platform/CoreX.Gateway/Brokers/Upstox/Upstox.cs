@@ -209,27 +209,7 @@ internal class Upstox(
 
         var optionWindows = await GetOptionWindowsAsync(spotPrices, cancellationToken);
 
-        var window = optionWindows["NSE_INDEX|Nifty 50"][0];
-
-        Console.WriteLine($"Old ATM: {window.AtmStrike}");
-
-        var (entering, leaving) = window.UpdateWindow(25830);
-
-        Console.WriteLine($"New ATM: {window.AtmStrike}");
-        Console.WriteLine($"Entering strikes: {entering.Length}");
-        Console.WriteLine($"Leaving strikes: {leaving.Length}");
-
-        foreach (ref readonly var strike in entering.Span)
-        {
-            Console.WriteLine(
-                $"SUB: {strike.CE} | {strike.StrikePrice} | {strike.PE}");
-        }
-
-        foreach (ref readonly var strike in leaving.Span)
-        {
-            Console.WriteLine(
-                $"UNSUB: {strike.CE} | {strike.StrikePrice} | {strike.PE}");
-        }
+        await stream.OptionChainWsStream(optionWindows, cancellationToken);
 
         // await stream.TestWsAsync(cancellationToken);
 
