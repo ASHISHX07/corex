@@ -104,7 +104,7 @@ internal class UpstoxWSFeedV3(
     public async ValueTask<ReadOnlyMemory<byte>?> ReceiveAsync(CancellationToken cancellationToken = default)
     {
         if (_socket is not { } socket || socket.State is not (WebSocketState.Open or WebSocketState.CloseSent))
-            throw new InvalidOperationException("[PLATFORM] - WebSocket is not connected");
+            throw new WebSocketException(WebSocketError.InvalidState, "[PLATFORM] - WebSocket is not connected.");
 
         _receiveBuffer.ResetWrittenCount();
 
@@ -168,7 +168,7 @@ internal class UpstoxWSFeedV3(
         try
         {
             if (_socket is not { State: WebSocketState.Open } socket)
-                throw new InvalidOperationException("[PLATFORM] - WebSocket is not connected");
+                throw new WebSocketException(WebSocketError.InvalidState, "[PLATFORM] - WebSocket is not connected.");
 
             WriteCommand(method, instruments, mode);
 

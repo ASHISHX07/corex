@@ -208,9 +208,5 @@ internal class Upstox(
         var optionWindows = await GetOptionWindowsAsync(spotPrices, cancellationToken);
 
         await stream.OptionChainWsStream(optionWindows, cancellationToken);
-
-        // await stream.TestWsAsync(cancellationToken);
-
-        // await stream.QuoteStreamAsync(["NSE_INDEX|Nifty 50"], cancellationToken);        
     }
 }

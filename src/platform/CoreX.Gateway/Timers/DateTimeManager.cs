@@ -2,7 +2,7 @@ namespace CoreX.Gateway.Timers;
 
 internal static class Date
 {
-    private static DateOnly CurrentDate => DateOnly.FromDateTime(DateTimeOffset.UtcNow.DateTime);
+    private static DateOnly CurrentDate => DateOnly.FromDateTime(DateTime.Today);
 
     public static DateOnly GetDate() => CurrentDate;
 

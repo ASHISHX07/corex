@@ -103,45 +103,71 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
         List<string> instruments = new(capacity);
 
-        instruments.AddRange(optionWindows.Keys);
-
-        foreach (var window in windows)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            foreach (ref readonly var strike in window.ActiveStrikes)
+            instruments.Clear();
+            instruments.AddRange(optionWindows.Keys);
+
+            foreach (var window in windows)
             {
-                if (strike.CE is not null)
-                    instruments.Add(strike.CE);
+                foreach (ref readonly var strike in window.ActiveStrikes)
+                {
+                    if (strike.CE is not null)
+                        instruments.Add(strike.CE);
 
-                if (strike.PE is not null)
-                    instruments.Add(strike.PE);
+                    if (strike.PE is not null)
+                        instruments.Add(strike.PE);
+                }
             }
+
+            try
+            {
+                await UpstoxWsClient.ConnectAsync(cancellationToken);
+                await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
+
+                using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                Task receiveTask = ReceiveAsync();
+                Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, session.Token);
+                Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
+
+                session.Cancel();
+
+                try
+                {
+                    await Task.WhenAll(receiveTask, optionManagementTask);
+                }
+                catch (OperationCanceledException)
+                    when (completed.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested)
+                {
+                }
+            }
+            catch (WebSocketException ex)
+            {
+                logger.LogWarning(ex, "[PLATFORM] - WEBSOCKET connection failed.");
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode is null or
+                    HttpStatusCode.RequestTimeout or
+                    HttpStatusCode.TooManyRequests ||
+                    (int)ex.StatusCode >= 500)
+            {
+                logger.LogWarning(ex, "[PLATFORM] - Temporary HTTP failure.");
+            }
+            finally
+            {
+                UpstoxWsClient.Abort();
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            logger.LogInformation("[PLATFORM] - Reconnecting Upstox feed...");
+
+            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
         }
 
-        await UpstoxWsClient.ConnectAsync(cancellationToken);
-
-        await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
-
-        using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        Task receiveTask = ReceiveAsync();
-        Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, session.Token);
-        Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
-
-        session.Cancel();
-
-        try
+        async Task ReceiveAsync(CancellationToken token)
         {
-            await Task.WhenAll(receiveTask, optionManagementTask);
-        }
-        catch (OperationCanceledException)
-            when (completed.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested)
-        {
-            
-        }
-
-        async Task ReceiveAsync()
-        {
-            while (await UpstoxWsClient.ReceiveAsync(session.Token) is { } payload)
+            while (await UpstoxWsClient.ReceiveAsync(token) is { } payload)
             {
                 Console.WriteLine($"Received {payload.Length} bytes");
             }
