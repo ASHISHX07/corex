@@ -1,10 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <Target Name="ValidateRequiredFiles" BeforeTargets="Build">
-	  <ItemGroup>
-	    <!-- <RequiredFiles Include="" /> -->
-	  </ItemGroup> 
-  </Target>
+  <Target Name="ValidateRequiredFiles" BeforeTargets="Build"></Target>
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -20,7 +16,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <DefineConstants>$(DefineConstants);PERF_PROFILE</DefineConstants>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug'">$(DefineConstants);PERF_PROFILE</DefineConstants>
+
 	  <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -41,13 +38,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\..\..\config\appsettings.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublicDirectory="PreserveNewest" />
+    <Content Include="..\..\..\config\appsettings.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 
     <Compile Include="..\..\..\shared\**\*.cs" Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Folder Include="Brokers\Upstox\Utils\" />
   </ItemGroup>
 
 </Project>

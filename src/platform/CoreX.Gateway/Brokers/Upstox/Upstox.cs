@@ -1,5 +1,3 @@
-using System.Reflection.Metadata;
-
 namespace CoreX.Gateway.Brokers;
 
 internal class Upstox(
@@ -9,7 +7,7 @@ internal class Upstox(
     ILogger<Upstox> logger) : IBroker
 {
     private readonly BrokerOptions _brokerOptions = brokerConfig.Value;
-    private static string _upstoxCachePath = Path.Combine(Fs.CachePath, "upstox");
+    private static readonly string _upstoxCachePath = Path.Combine(Fs.CachePath, "upstox");
     private readonly HttpClient _httpclient = httpClient;
     private Session? _session;
     private UpstoxProfileInfo? _profileInfo;
@@ -199,7 +197,7 @@ internal class Upstox(
 
     public async Task Stream(CancellationToken cancellationToken = default)
     {
-        var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
+        using var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
         var quotes = await stream.GetQuoteAsync(_brokerOptions.OptionChains.Keys.ToArray(), cancellationToken);
 
         var spotPrices = quotes.InstrumentData.Values.ToDictionary(

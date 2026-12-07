@@ -1,9 +1,6 @@
-﻿using Google.Protobuf.WellKnownTypes;
-using UpstoxClient.Client;
+﻿namespace CoreX.Gateway.Brokers;
 
-namespace CoreX.Gateway.Brokers;
-
-internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConfig, ILogger<Upstox> logger)
+internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConfig, ILogger<Upstox> logger) : IDisposable
 {
     private UpstoxWSFeedV3 UpstoxWsClient = new(httpClient, brokerConfig, logger);
 
@@ -127,7 +124,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         Task receiveTask = ReceiveAsync();
-        Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, cancellationToken);
+        Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, session.Token);
         Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
 
         session.Cancel();
@@ -204,4 +201,6 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
                     cancellationToken);
         }
     }
+
+    public void Dispose() => UpstoxWsClient.Dispose();
 }

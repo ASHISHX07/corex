@@ -7,8 +7,3 @@ internal enum Index
     Sensex,
     Bankex
 }
-
-//internal interface IBroker
-//{
-//    Task LoginAsync(CancellationToken cancellationToken = default);
-//}
