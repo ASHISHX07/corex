@@ -67,7 +67,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
         Uri uri = new UriBuilder(brokerConfig.BaseUri)
         {
-            Path = brokerConfig.Endpoints.GetQuotes,
+            Path = brokerConfig.Endpoints.GetLtpQuotes,
             Query = query
         }.Uri;
 
@@ -124,26 +124,84 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
         await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
 
-        await UpstoxWsClient.ReceiveAsync(cancellationToken);
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        while (await UpstoxWsClient.ReceiveAsync(cancellationToken) is { } payload)
+        Task receiveTask = ReceiveAsync();
+        Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, cancellationToken);
+        Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
+
+        session.Cancel();
+
+        try
         {
-            Console.WriteLine($"Received {payload.Length} bytes");
+            await Task.WhenAll(receiveTask, optionManagementTask);
+        }
+        catch (OperationCanceledException)
+            when (completed.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested)
+        {
+            
+        }
+
+        async Task ReceiveAsync()
+        {
+            while (await UpstoxWsClient.ReceiveAsync(session.Token) is { } payload)
+            {
+                Console.WriteLine($"Received {payload.Length} bytes");
+            }
         }
     }
 
-    public async Task TestWsAsync(CancellationToken cancellationToken = default)
+    private async Task ManageOptionWindowsAsync(
+        IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
+        CancellationToken cancellationToken = default)
     {
+        string[] underlyings = optionWindows.Keys.ToArray();
 
-        // await UpstoxWsClient.ConnectAsync(cancellationToken);
+        List<string> subscribe = [];
+        List<string> unsubscribe = [];
 
-        // await UpstoxWsClient.SubscribeAsync(["NSE_INDEX|Nifty 50"], UpstoxWSFeedV3.Mode.full, cancellationToken);
+        await foreach (var quotes in LtpStreamAsync(
+            underlyings, cancellationToken))
+        {
+            subscribe.Clear();
+            unsubscribe.Clear();
 
-        // logger.LogInformation("[PLATFORM] - Nifty subscription request sent.");
+            foreach (var quote in quotes.Data.Values)
+            {
+                if (!double.IsFinite(quote.Ltp) || quote.Ltp <= 0)
+                    continue;
 
-        // while (await UpstoxWsClient.ReceiveAsync(cancellationToken) is { } payload)
-        // {
-        //     Console.WriteLine($"Received {payload.Length} bytes");
-        // }
+                if (!optionWindows.TryGetValue(
+                    quote.InstrumentKey, out var windows))
+                    continue;
+
+                foreach (var window in windows)
+                {
+                    var (entering, leaving) = window.UpdateWindow(quote.Ltp);
+
+                    foreach (ref readonly var strike in entering.Span)
+                    {
+                        if (strike.CE is not null) subscribe.Add(strike.CE);
+                        if (strike.PE is not null) subscribe.Add(strike.PE);
+                    }
+
+                    foreach (ref readonly var strike in leaving.Span)
+                    {
+                        if (strike.CE is not null) unsubscribe.Add(strike.CE);
+                        if (strike.PE is not null) unsubscribe.Add(strike.PE);
+                    }
+                }
+            }
+
+            if (unsubscribe.Count > 0)
+                await UpstoxWsClient.UnsubscribeAsync(
+                    unsubscribe, cancellationToken);
+
+            if (subscribe.Count > 0)
+                await UpstoxWsClient.SubscribeAsync(
+                    subscribe,
+                    UpstoxWSFeedV3.Mode.full,
+                    cancellationToken);
+        }
     }
 }

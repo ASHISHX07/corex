@@ -178,6 +178,12 @@ internal sealed class UpstoxOptionsWindow
     // ---------- WINDOW MANAGEMENT ----------
     public (ReadOnlyMemory<Strike> Entering, ReadOnlyMemory<Strike> Leaving) UpdateWindow(double spotPrice)
     {
+        if (!double.IsFinite(spotPrice) || spotPrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(spotPrice));
+
+        if (spotPrice > LowerBoundary && spotPrice <= UpperBoundary)
+            return default;
+
         int newAtmIndex = FindAtmIndex(spotPrice);
 
         if (newAtmIndex == AtmIndex)
