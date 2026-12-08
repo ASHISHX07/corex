@@ -1,6 +1,6 @@
-#include "../../include/corex/math.hpp"
+#include <corex/math.hpp>
 
 double CoreX::Math::getPcr(int putOi, int callOi)
 {
-    return (putOi / callOi);
+    return static_cast<double>(putOi) / callOi;
 }

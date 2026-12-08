@@ -4,6 +4,31 @@ internal class CoreXPlatfrom
 {
     internal static async Task Main(string[] args)
     {
+        if (args is ["--shm-test", var path])
+        {
+            using var shared = new SharedMemory(path, 4096);
+
+            Memory<byte> memory = shared.Memory;
+
+            await Task.Yield();
+
+            System.Buffers.Binary.BinaryPrimitives
+                .WriteUInt32LittleEndian(memory.Span, 123456789);
+
+            unsafe
+            {
+                using var pin = memory.Pin();
+
+                Console.WriteLine($"Address: 0x{(nuint)pin.Pointer:X}");
+                Console.WriteLine($"Capacity: {memory.Length} bytes");
+            }
+
+            Console.WriteLine($"Mapping ready: {Path.GetFullPath(path)}");
+            Console.ReadLine();
+
+            return;
+        }
+
         Fs.Init();
 
         var environment = Assembly.GetEntryAssembly()?.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "CoreXEnvironment")?.Value

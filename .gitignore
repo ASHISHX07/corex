@@ -31,6 +31,5 @@ logs
 *.exe
 *.dll
 *.pyc
-CmakeUserPresets.json
-compile_commands.json
+CMakeUserPresets.json
 compile_commands.json
