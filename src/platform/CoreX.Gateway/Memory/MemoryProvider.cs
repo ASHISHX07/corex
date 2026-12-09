@@ -1,6 +1,6 @@
 ﻿namespace CoreX.Gateway.Memory;
 
-internal sealed unsafe class SharedMemory : MemoryManager<byte>
+internal sealed unsafe partial class SharedMemory : MemoryManager<byte>
 {
     private readonly MemoryMappedFile _mapping;
     private readonly MemoryMappedViewAccessor _view;
@@ -9,6 +9,19 @@ internal sealed unsafe class SharedMemory : MemoryManager<byte>
     private readonly long _offset;
     private bool _disposed;
     public int Size { get; }
+
+    // ---------- NATIVE MEMORY OPERATIONS ----------
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial int VirtualLock(void* address, nuint size);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial int VirtualUnlock(void* address, nuint size);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int mlock(void* address, nuint size);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int munlock(void* address, nuint size);
 
     public SharedMemory(string name, int size)
     {
@@ -37,6 +50,16 @@ internal sealed unsafe class SharedMemory : MemoryManager<byte>
                 }
 
                 _pointer = pointer + _offset;
+
+                try
+                {
+                    LockPages();
+                }
+                catch
+                {
+                    _handle.ReleasePointer();
+                    throw;
+                }
             }
             catch
             {
@@ -79,24 +102,6 @@ internal sealed unsafe class SharedMemory : MemoryManager<byte>
     public override void Unpin()
     {
         _handle.ReleasePointer();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (!disposing || _disposed)
-            return;
-
-        _disposed = true;
-        _handle.ReleasePointer();
-
-        try
-        {
-            _view.Dispose();
-        }
-        finally
-        {
-            _mapping.Dispose();
-        }
     }
 
     private static MemoryMappedFile CreateMapping(string name, int size)
@@ -147,5 +152,58 @@ internal sealed unsafe class SharedMemory : MemoryManager<byte>
             throw new PlatformNotSupportedException();
 
 
+    }
+
+    private void LockPages()
+    {
+        bool success = OperatingSystem.IsWindows() ? VirtualLock(_pointer, (nuint)Size) != 0 : mlock(_pointer, (nuint)Size) == 0;
+
+        if (!success)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            throw new InvalidOperationException(
+                $"[PLATFORM] - Failed to lock {Size} bytes of shared memory.\n\tNative error: {error}.");
+        }
+    }
+
+    private void UnlockPages()
+    {
+        bool success = OperatingSystem.IsWindows() ? VirtualUnlock(_pointer, (nuint)Size) != 0 : munlock(_pointer, (nuint)Size) == 0;
+        if (!success)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            throw new InvalidOperationException($"[PLATFORM] - Failed to unlock shared memory.\n\tNative error: {error}.");
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!disposing || _disposed)
+            return;
+
+        _disposed = true;
+
+        try
+        {
+            UnlockPages();
+        }
+        finally
+        {
+            try
+            {
+                _handle.ReleasePointer();
+            }
+            finally
+            {
+                try
+                {
+                    _view.Dispose();
+                }
+                finally
+                {
+                    _mapping.Dispose();
+                }
+            }
+        }
     }
 }

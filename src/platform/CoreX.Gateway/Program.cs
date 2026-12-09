@@ -4,9 +4,13 @@ internal class CoreXPlatfrom
 {
     internal static async Task Main(string[] args)
     {
-        if (args is ["--shm-test", var path])
+        if (args is ["--shm-test", var name])
         {
-            using var shared = new SharedMemory(path, 4096);
+            const int capacity = 16 * 1024 * 1024;
+
+            MemoryLimits.ConfigureWindows(capacity);
+
+            using var shared = new SharedMemory(name, capacity);
 
             Memory<byte> memory = shared.Memory;
 
@@ -23,8 +27,13 @@ internal class CoreXPlatfrom
                 Console.WriteLine($"Capacity: {memory.Length} bytes");
             }
 
-            Console.WriteLine($"Mapping ready: {Path.GetFullPath(path)}");
+            Console.WriteLine($"Mapping ready: {name}");
             Console.ReadLine();
+
+            uint acknowledgment = System.Buffers.Binary.BinaryPrimitives
+                .ReadUInt32LittleEndian(memory.Span.Slice(4));
+
+            Console.WriteLine($"C++ acknowledgment: {acknowledgment}");
 
             return;
         }
