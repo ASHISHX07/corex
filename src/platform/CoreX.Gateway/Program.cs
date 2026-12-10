@@ -6,36 +6,55 @@ internal class CoreXPlatfrom
     {
         if (args is ["--shm-test", var name])
         {
-            const int capacity = 16 * 1024 * 1024;
+            const int capacity = 4096;
+            const int messageCount = 100;
 
-            MemoryLimits.ConfigureWindows(capacity);
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+                throw new PlatformNotSupportedException();
+
+            MemoryLimits.ConfigureMemoryLockBudget(capacity);
 
             using var shared = new SharedMemory(name, capacity);
 
-            Memory<byte> memory = shared.Memory;
+            Span<byte> bytes = shared.GetSpan();
 
-            await Task.Yield();
+            ref int state = ref MemoryMarshal.AsRef<int>(bytes);
 
-            System.Buffers.Binary.BinaryPrimitives
-                .WriteUInt32LittleEndian(memory.Span, 123456789);
+            Volatile.Write(ref state, 0);
 
-            unsafe
+            Console.WriteLine($"Producer ready: {name}");
+
+            for (int i = 1; i <= messageCount; i++)
             {
-                using var pin = memory.Pin();
+                WaitForEmpty(ref state);
 
-                Console.WriteLine($"Address: 0x{(nuint)pin.Pointer:X}");
-                Console.WriteLine($"Capacity: {memory.Length} bytes");
+                BinaryPrimitives.WriteInt32LittleEndian(
+                    bytes.Slice(4), sizeof(int));
+
+                BinaryPrimitives.WriteInt32LittleEndian(
+                    bytes.Slice(64), i);
+
+                Volatile.Write(ref state, 1);
             }
 
-            Console.WriteLine($"Mapping ready: {name}");
-            Console.ReadLine();
+            WaitForEmpty(ref state);
 
-            uint acknowledgment = System.Buffers.Binary.BinaryPrimitives
-                .ReadUInt32LittleEndian(memory.Span.Slice(4));
-
-            Console.WriteLine($"C++ acknowledgment: {acknowledgment}");
+            Console.WriteLine($"Successfully transferred {messageCount} messages.");
 
             return;
+
+            static void WaitForEmpty(ref int state)
+            {
+                long start = Stopwatch.GetTimestamp();
+
+                while (Volatile.Read(ref state) != 0)
+                {
+                    if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 60)
+                        throw new TimeoutException("Consumer not responding.");
+
+                    Thread.Sleep(1);
+                }
+            }
         }
 
         Fs.Init();
@@ -59,6 +78,8 @@ internal class CoreXPlatfrom
         using IHost host = builder.Build();
 
         var stoppingToken = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+
+        
 
         try
         {

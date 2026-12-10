@@ -1,9 +1,13 @@
 #include "shared-memory.hpp"
+#include "message-slot.hpp"
 
-#include <bit>
+#include <iostream>
+#include <thread>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
-#include <iostream>
+#include <span>
+#include <stdexcept>
 #include <exception>
 
 int main(int argc, char* argv[])
@@ -13,31 +17,47 @@ int main(int argc, char* argv[])
 
     try
     {
-        constexpr std::size_t size = 16 * 1024 * 1024;
+        constexpr std::size_t capacity = 4096;
+        constexpr int message_count = 100;
 
-        corex::transport::configure_memory_lock_budget(size);
+        corex::transport::configure_memory_lock_budget(capacity);
 
-        corex::transport::SharedMemory shared(argv[1], size);
+        corex::transport::SharedMemory shared{argv[1], capacity};
 
-        const auto bytes = shared.bytes();
+        corex::transport::MessageSlotReader reader{shared.bytes()};
 
-        static_assert(std::endian::native == std::endian::little);
+        for (int expected = 1; expected <= message_count; ++expected)
+        {
+            const auto start = std::chrono::steady_clock::now();
 
-        std::uint32_t value{};
+            while (!reader.try_consume(
+                [expected](std::span<const std::byte> payload)
+                {
+                    if (payload.size() != sizeof(std::int32_t))
+                        throw std::runtime_error("Invalid payload.");
 
-        std::memcpy(&value, bytes.data(), sizeof(value));
+                    std::int32_t value{};
 
-        std::cout << "Address: "
-                  << static_cast<const void*>(bytes.data()) << '\n';
+                    std::memcpy(
+                        &value, payload.data(), sizeof(value));
 
-        std::cout << "Capacity: " << bytes.size() << '\n';
-        std::cout << "Value: " << value << '\n';
+                    if (value != expected)
+                        throw std::runtime_error("Sequence mismatch.");
+                }))
+            {
+                if (std::chrono::steady_clock::now() - start >=
+                    std::chrono::seconds(60))
+                {
+                    throw std::runtime_error("Producer timeout.");
+                }
 
-        constexpr std::uint32_t acknowledgment = 987654321;
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(1));
+            }
+        }
 
-        std::memcpy(bytes.data() + 4,
-                    &acknowledgment,
-                    sizeof(acknowledgment));
+        std::cout << message_count
+                  << " messages successfully consumed.\n";
     }
     catch (const std::exception& e)
     {
