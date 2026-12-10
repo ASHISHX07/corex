@@ -18,13 +18,13 @@ internal static partial class MemoryLimits
     [LibraryImport("kernel32.dll")]
     private static partial nint GetCurrentProcess();
 
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial int GetProcessWorkingSetSize(nint process, out nuint minimum, out nuint maximum);
 
-    [LibraryImport("kernel32.dll")]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial int SetProcessWorkingSetSize(nint process, nuint minimum, nuint maximum);
 
-    public static void ConfigureWindows(nuint lockedBytes)
+    private static void ConfigureWindows(nuint lockedBytes)
     {
         if (!OperatingSystem.IsWindows())
             return;

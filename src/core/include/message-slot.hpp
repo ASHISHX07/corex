@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <cstring>
 
 namespace corex::transport
 {
@@ -62,7 +63,7 @@ namespace corex::transport
             if (length < 0 || static_cast<std::size_t>(length) > _bytes.size() - payload_offset)
                 throw std::runtime_error("[CORE] - Invalid message length");
 
-            handler(std::span<const std::byte>{_bytes.subspan(payload_offset, static_cast<std::size_t(length)});
+            handler(std::span<const std::byte>{_bytes.subspan(payload_offset, static_cast<std::size_t>(length))});
 
             state.store(empty, std::memory_order_release);
 
