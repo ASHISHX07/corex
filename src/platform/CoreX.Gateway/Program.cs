@@ -4,57 +4,77 @@ internal class CoreXPlatfrom
 {
     internal static async Task Main(string[] args)
     {
-        if (args is ["--shm-test", var name])
+        if (args is ["--ring-test"])
         {
-            const int capacity = 4096;
-            const int messageCount = 100;
+            const int messageCount = 1000;
 
-            if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
-                throw new PlatformNotSupportedException();
+            RegionConfig config = new(
+                "CoreX-RingTest",
+                SlotCount: 4,
+                MaxPayloadBytes: 64);
 
-            MemoryLimits.ConfigureMemoryLockBudget(capacity);
+            MemoryLimits.ConfigureMemoryLockBudget(
+                (nuint)MemoryDirectory.Capacity +
+                (nuint)config.Capacity);
 
-            using var shared = new SharedMemory(name, capacity);
+            using var directory = new SharedMemory(
+                "CoreX-RingTest-Directory",
+                MemoryDirectory.Capacity);
 
-            Span<byte> bytes = shared.GetSpan();
+            using var shared = new SharedMemory(
+                config.Name,
+                config.Capacity);
 
-            ref int state = ref MemoryMarshal.AsRef<int>(bytes);
+            var producer = new SpscRingProducer(shared, config);
 
-            Volatile.Write(ref state, 0);
+            // Verify reservation cancellation.
+            if (!producer.TryReserve(out _))
+                throw new InvalidOperationException("Reservation failed.");
 
-            Console.WriteLine($"Producer ready: {name}");
+            producer.CancelReservation();
 
             for (int i = 1; i <= messageCount; i++)
             {
-                WaitForEmpty(ref state);
-
-                BinaryPrimitives.WriteInt32LittleEndian(
-                    bytes.Slice(4), sizeof(int));
-
-                BinaryPrimitives.WriteInt32LittleEndian(
-                    bytes.Slice(64), i);
-
-                Volatile.Write(ref state, 1);
-            }
-
-            WaitForEmpty(ref state);
-
-            Console.WriteLine($"Successfully transferred {messageCount} messages.");
-
-            return;
-
-            static void WaitForEmpty(ref int state)
-            {
                 long start = Stopwatch.GetTimestamp();
 
-                while (Volatile.Read(ref state) != 0)
+                Memory<byte> payload;
+
+                while (!producer.TryReserve(out payload))
                 {
                     if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 60)
-                        throw new TimeoutException("Consumer not responding.");
+                        throw new TimeoutException("Consumer timeout.");
 
                     Thread.Sleep(1);
                 }
+
+                int length = i % 3 == 0 ? 8 : 4;
+
+                BinaryPrimitives.WriteInt32LittleEndian(
+                    payload.Span, i);
+
+                if (length == 8)
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(
+                        payload.Span[4..], ~i);
+                }
+
+                producer.Publish(length);
+
+                if (i == config.SlotCount)
+                {
+                    // Verify that unread slots cannot be overwritten.
+                    if (producer.TryReserve(out _))
+                        throw new InvalidOperationException("Ring overflow.");
+
+                    MemoryDirectory.Publish(directory, [config]);
+
+                    Console.WriteLine("Producer ready. Start C++.");
+                }
             }
+
+            Console.WriteLine($"Published {messageCount} messages.");
+
+            return;
         }
 
         Fs.Init();

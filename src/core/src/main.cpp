@@ -1,48 +1,91 @@
 #include "shared-memory.hpp"
-#include "message-slot.hpp"
+#include "memory-directory.hpp"
+#include "spsc-ring-consumer.hpp"
 
 #include <iostream>
-#include <thread>
 #include <chrono>
-#include <cstdint>
+#include <thread>
+#include <cstddef>
 #include <cstring>
+#include <cstdint>
 #include <span>
-#include <stdexcept>
 #include <exception>
+#include <stdexcept>
 
-int main(int argc, char* argv[])
+int main()
 {
-    if (argc != 2)
-        return 1;
+    using namespace corex::transport;
 
     try
     {
-        constexpr std::size_t capacity = 4096;
-        constexpr int message_count = 100;
+        constexpr int message_count { 1000 };
 
-        corex::transport::configure_memory_lock_budget(capacity);
+        configure_memory_lock_budget(directory_capacity);
 
-        corex::transport::SharedMemory shared{argv[1], capacity};
+        SharedMemory directory {
+            "CoreX-RingTest-Directory",
+            directory_capacity
+        };
 
-        corex::transport::MessageSlotReader reader{shared.bytes()};
+        const auto configs = read_directory(directory);
+
+        if (configs.size() != 1)
+            throw std::runtime_error("Unexpected region count.");
+
+        const auto& config = configs.front();
+
+        constexpr std::size_t max_budget {
+            256ULL * 1024 * 1024
+        };
+
+        if (config.capacity > max_budget - directory_capacity)
+            throw std::runtime_error("Memory budget exceeded.");
+
+        configure_memory_lock_budget(
+            directory_capacity + config.capacity);
+
+        SharedMemory shared {
+            config.name,
+            config.capacity
+        };
+
+        SpscRingConsumer consumer { shared, config };
 
         for (int expected = 1; expected <= message_count; ++expected)
         {
             const auto start = std::chrono::steady_clock::now();
 
-            while (!reader.try_consume(
+            while (!consumer.try_consume(
                 [expected](std::span<const std::byte> payload)
                 {
-                    if (payload.size() != sizeof(std::int32_t))
-                        throw std::runtime_error("Invalid payload.");
+                    const std::size_t length =
+                        expected % 3 == 0 ? 8 : 4;
 
-                    std::int32_t value{};
+                    if (payload.size() != length)
+                        throw std::runtime_error("Length mismatch.");
+
+                    std::int32_t value {};
 
                     std::memcpy(
-                        &value, payload.data(), sizeof(value));
+                        &value,
+                        payload.data(),
+                        sizeof(value));
 
                     if (value != expected)
                         throw std::runtime_error("Sequence mismatch.");
+
+                    if (length == 8)
+                    {
+                        std::int32_t marker {};
+
+                        std::memcpy(
+                            &marker,
+                            payload.data() + 4,
+                            sizeof(marker));
+
+                        if (marker != ~expected)
+                            throw std::runtime_error("Payload mismatch.");
+                    }
                 }))
             {
                 if (std::chrono::steady_clock::now() - start >=
