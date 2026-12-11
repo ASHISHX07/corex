@@ -41,7 +41,7 @@ internal sealed class SpscRingProducer
         ulong consumed = Volatile.Read(ref MemoryMarshal.AsRef<ulong>(_memory.Span[ReadOffset..]));
         ulong occupied = unchecked(_writeSequence - consumed);
 
-        if (occupied == (ulong)_slotCount)
+        if (occupied >= (ulong)_slotCount)
         {
             payload = default;
             return false;

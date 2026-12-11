@@ -113,7 +113,7 @@ namespace corex::transport
             const std::uint64_t size =
                 RegionConfig::header_size +
                 static_cast<std::uint64_t>(config.slot_count) *
-                RegionConfig::slot_header_size + static_cast<std::uint64_t>(config.max_payload_bytes);
+                (RegionConfig::slot_header_size + static_cast<std::uint64_t>(config.max_payload_bytes));
 
             constexpr auto alignment = RegionConfig::allocation_alignment;
             const auto expected = (size + alignment - 1) / alignment * alignment;

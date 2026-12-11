@@ -26,10 +26,6 @@ internal static partial class MemoryLimits
 
     private static void ConfigureWindows(nuint lockedBytes)
     {
-        if (!OperatingSystem.IsWindows())
-            return;
-
-        ArgumentOutOfRangeException.ThrowIfZero(lockedBytes);
         nint process = GetCurrentProcess();
 
         if (GetProcessWorkingSetSize(process, out nuint minimum, out nuint maximum) == 0)

@@ -4,78 +4,78 @@ internal class CoreXPlatfrom
 {
     internal static async Task Main(string[] args)
     {
-        if (args is ["--ring-test"])
-        {
-            const int messageCount = 1000;
+        // if (args is ["--ring-test"])
+        // {
+        //     const int messageCount = 1000;
 
-            RegionConfig config = new(
-                "CoreX-RingTest",
-                SlotCount: 4,
-                MaxPayloadBytes: 64);
+        //     RegionConfig config = new(
+        //         "CoreX-RingTest",
+        //         SlotCount: 4,
+        //         MaxPayloadBytes: 64);
 
-            MemoryLimits.ConfigureMemoryLockBudget(
-                (nuint)MemoryDirectory.Capacity +
-                (nuint)config.Capacity);
+        //     MemoryLimits.ConfigureMemoryLockBudget(
+        //         (nuint)MemoryDirectory.Capacity +
+        //         (nuint)config.Capacity);
 
-            using var directory = new SharedMemory(
-                "CoreX-RingTest-Directory",
-                MemoryDirectory.Capacity);
+        //     using var directory = new SharedMemory(
+        //         "CoreX-RingTest-Directory",
+        //         MemoryDirectory.Capacity);
 
-            using var shared = new SharedMemory(
-                config.Name,
-                config.Capacity);
+        //     using var shared = new SharedMemory(
+        //         config.Name,
+        //         config.Capacity);
 
-            var producer = new SpscRingProducer(shared, config);
+        //     var producer = new SpscRingProducer(shared, config);
 
-            // Verify reservation cancellation.
-            if (!producer.TryReserve(out _))
-                throw new InvalidOperationException("Reservation failed.");
+        //     // Verify reservation cancellation.
+        //     if (!producer.TryReserve(out _))
+        //         throw new InvalidOperationException("Reservation failed.");
 
-            producer.CancelReservation();
+        //     producer.CancelReservation();
 
-            for (int i = 1; i <= messageCount; i++)
-            {
-                long start = Stopwatch.GetTimestamp();
+        //     for (int i = 1; i <= messageCount; i++)
+        //     {
+        //         long start = Stopwatch.GetTimestamp();
 
-                Memory<byte> payload;
+        //         Memory<byte> payload;
 
-                while (!producer.TryReserve(out payload))
-                {
-                    if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 60)
-                        throw new TimeoutException("Consumer timeout.");
+        //         while (!producer.TryReserve(out payload))
+        //         {
+        //             if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 60)
+        //                 throw new TimeoutException("Consumer timeout.");
 
-                    Thread.Sleep(1);
-                }
+        //             Thread.Sleep(1);
+        //         }
 
-                int length = i % 3 == 0 ? 8 : 4;
+        //         int length = i % 3 == 0 ? 8 : 4;
 
-                BinaryPrimitives.WriteInt32LittleEndian(
-                    payload.Span, i);
+        //         BinaryPrimitives.WriteInt32LittleEndian(
+        //             payload.Span, i);
 
-                if (length == 8)
-                {
-                    BinaryPrimitives.WriteInt32LittleEndian(
-                        payload.Span[4..], ~i);
-                }
+        //         if (length == 8)
+        //         {
+        //             BinaryPrimitives.WriteInt32LittleEndian(
+        //                 payload.Span[4..], ~i);
+        //         }
 
-                producer.Publish(length);
+        //         producer.Publish(length);
 
-                if (i == config.SlotCount)
-                {
-                    // Verify that unread slots cannot be overwritten.
-                    if (producer.TryReserve(out _))
-                        throw new InvalidOperationException("Ring overflow.");
+        //         if (i == config.SlotCount)
+        //         {
+        //             // Verify that unread slots cannot be overwritten.
+        //             if (producer.TryReserve(out _))
+        //                 throw new InvalidOperationException("Ring overflow.");
 
-                    MemoryDirectory.Publish(directory, [config]);
+        //             MemoryDirectory.Publish(directory, [config]);
 
-                    Console.WriteLine("Producer ready. Start C++.");
-                }
-            }
+        //             Console.WriteLine("Producer ready. Start C++.");
+        //         }
+        //     }
 
-            Console.WriteLine($"Published {messageCount} messages.");
+        //     Console.WriteLine($"Published {messageCount} messages.");
 
-            return;
-        }
+        //     return;
+        // }
 
         Fs.Init();
 

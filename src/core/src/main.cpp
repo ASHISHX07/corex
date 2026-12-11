@@ -18,12 +18,10 @@ int main()
 
     try
     {
-        constexpr int message_count { 1000 };
-
         configure_memory_lock_budget(directory_capacity);
 
         SharedMemory directory {
-            "CoreX-RingTest-Directory",
+            "CoreX-Directory",
             directory_capacity
         };
 
@@ -51,56 +49,36 @@ int main()
 
         SpscRingConsumer consumer { shared, config };
 
-        for (int expected = 1; expected <= message_count; ++expected)
-        {
-            const auto start = std::chrono::steady_clock::now();
+        std::cout << "[CORE] - Attached to "
+          << config.name << std::endl;
 
-            while (!consumer.try_consume(
-                [expected](std::span<const std::byte> payload)
-                {
-                    const std::size_t length =
-                        expected % 3 == 0 ? 8 : 4;
+        std::uint64_t messages {};
+        std::uint64_t total_bytes {};
 
-                    if (payload.size() != length)
-                        throw std::runtime_error("Length mismatch.");
-
-                    std::int32_t value {};
-
-                    std::memcpy(
-                        &value,
-                        payload.data(),
-                        sizeof(value));
-
-                    if (value != expected)
-                        throw std::runtime_error("Sequence mismatch.");
-
-                    if (length == 8)
-                    {
-                        std::int32_t marker {};
-
-                        std::memcpy(
-                            &marker,
-                            payload.data() + 4,
-                            sizeof(marker));
-
-                        if (marker != ~expected)
-                            throw std::runtime_error("Payload mismatch.");
-                    }
-                }))
+        const auto process_message =
+            [&](std::span<const std::byte> payload)
             {
-                if (std::chrono::steady_clock::now() - start >=
-                    std::chrono::seconds(60))
-                {
-                    throw std::runtime_error("Producer timeout.");
-                }
+                ++messages;
+                total_bytes += payload.size();
+            };
 
+        while (true)
+        {
+            if (!consumer.try_consume(process_message))
+            {
                 std::this_thread::sleep_for(
-                    std::chrono::milliseconds(1));
+                    std::chrono::microseconds(100));
+
+                continue;
+            }
+
+            if (messages == 1 || messages % 100 == 0)
+            {
+                std::cout << "[CORE] - Messages: " << messages
+                        << " | Total bytes: " << total_bytes
+                        << std::endl;
             }
         }
-
-        std::cout << message_count
-                  << " messages successfully consumed.\n";
     }
     catch (const std::exception& e)
     {

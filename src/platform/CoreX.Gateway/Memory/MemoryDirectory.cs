@@ -1,5 +1,3 @@
-using System.Drawing;
-
 namespace CoreX.Gateway.Memory;
 
 internal static class MemoryDirectory

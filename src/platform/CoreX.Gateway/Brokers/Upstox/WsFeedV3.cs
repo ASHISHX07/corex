@@ -21,8 +21,8 @@ internal class UpstoxWSFeedV3(
     }
     private int symbolUpdateCounts = 0;
     private Utf8JsonWriter? _sendWriter;
+    private readonly byte[] _overflowProbe = new byte[1];
     private readonly ArrayBufferWriter<byte> _sendBuffer = new(64 * 1024);
-    private readonly ArrayBufferWriter<byte> _receiveBuffer = new(1024 * 1024);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     /// <summary>
@@ -97,39 +97,47 @@ internal class UpstoxWSFeedV3(
         => SendCommandAsync("change_mode", instruments, mode, cancellationToken);
 
     /// <summary>
-    /// Receives one complete binary WebSocket message.
-    /// Returned memory is valid until the next receive or disposal.
+    /// Receives one complete binary message into the supplied memory.
+    /// Returns the number of bytes written, or null on closure.
     /// Only one receive operation may be active at a time.
     /// </summary>
-    public async ValueTask<ReadOnlyMemory<byte>?> ReceiveAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<int?> ReceiveAsync(
+        Memory<byte> destination,
+        CancellationToken cancellationToken = default)
     {
         if (_socket is not { } socket || socket.State is not (WebSocketState.Open or WebSocketState.CloseSent))
             throw new WebSocketException(WebSocketError.InvalidState, "[PLATFORM] - WebSocket is not connected.");
 
-        _receiveBuffer.ResetWrittenCount();
+        int received = 0;
 
-        ValueWebSocketReceiveResult result;
-
-        do
+        while (true)
         {
-            result = await socket.ReceiveAsync(_receiveBuffer.GetMemory(), cancellationToken);
+            Memory<byte> target = received == destination.Length ? _overflowProbe : destination[received..];
+
+            var result = await socket.ReceiveAsync(target, cancellationToken);
 
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 await DisconnectAsync(cancellationToken);
-                logger.LogInformation("[PLATFORM] - Upstox WebSocket closed. Status: {Status}", socket.CloseStatus);
+
+                logger.LogInformation(
+                    "[PLATFORM] - WebSocket closed. Status: {Status}",
+                    socket.CloseStatus);
 
                 return null;
             }
 
-            _receiveBuffer.Advance(result.Count);
+            if (result.MessageType != WebSocketMessageType.Binary)
+                throw new InvalidOperationException("[PLATFORM] - Unexpected WebSocket message type.");
+
+            if (result.Count > destination.Length - received)
+                throw new InvalidOperationException($"[PLATFORM] - Message exceeds {destination.Length} bytes.");
+
+            received += result.Count;
+
+            if (result.EndOfMessage)
+                return received;
         }
-        while (!result.EndOfMessage);
-
-        if (result.MessageType != WebSocketMessageType.Binary)
-            throw new InvalidOperationException("[PLATFORM] - Unexpected WebSocket message type.");
-
-        return _receiveBuffer.WrittenMemory;
     }
 
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
