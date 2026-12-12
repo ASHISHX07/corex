@@ -126,7 +126,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
                 await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
 
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                Task receiveTask = ReceiveAsync();
+                Task receiveTask = ReceiveAsync(session.Token);
                 Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, session.Token);
                 Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
 

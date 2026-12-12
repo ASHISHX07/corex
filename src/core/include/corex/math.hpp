@@ -3,7 +3,7 @@
 #include <vector>
 #include <memory>
 
-namespace CoreX
+namespace corex
 {
 	class Math
     {

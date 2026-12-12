@@ -1,26 +1,29 @@
+find_package(Protobuf CONFIG REQUIRED)
+
 add_library(corex_core STATIC
     src/math/statistics.cpp
 )
 
-target_compile_features(corex_core PUBLIC cxx_std_23)
-
 target_include_directories(corex_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-target_include_directories(corex_core PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/helpers
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/math
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/models
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/strategies
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/transport
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/types
+target_link_libraries(corex_core PUBLIC
+    protobuf::libprotobuf
 )
+
+protobuf_generate(
+    TARGET corex_core
+    LANGUAGE cpp
+    APPEND_PATH
+    PROTOS "${PROJECT_SOURCE_DIR}/config/UpstoxMarketDataFeed.proto"
+)
+
+target_compile_features(corex_core PUBLIC cxx_std_23)
 
 add_executable(corex
-    src/main.cpp    
+    src/main.cpp
 )
 
 target_link_libraries(corex PRIVATE corex_core)

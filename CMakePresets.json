@@ -7,7 +7,6 @@
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
             "cacheVariables": {
-                "CMAKE_C_COMPILER": "gcc",
                 "CMAKE_CXX_COMPILER": "g++"
             }
         },
@@ -17,9 +16,7 @@
             "inherits": "base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_CXX_FLAGS_DEBUG": "-g3 -O0 -Wall -Wextra -Wpedantic -fsanitize=address -fsanitize=undefined -fanalyzer",
-                "CMAKE_C_FLAGS_DEBUG": "-g3 -O0 -Wall -Wextra -Wpedantic -fsanitize=address -fsanitize=undefined -fanalyzer",
-                "CMAKE_EXE_LINKER_FLAGS_DEBUG": "-fsanitize=address -fsanitize=undefined"
+                "CMAKE_CXX_FLAGS_DEBUG": "-g3 -O0 -Wall -Wextra -Wpedantic"
             }
         },
         {
@@ -29,7 +26,6 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "CMAKE_CXX_FLAGS_RELEASE": "-O3 -march=native -flto -DNDEBUG -fstack-protector-strong",
-                "CMAKE_C_FLAGS_RELEASE": "-O3 -march=native -flto -DNDEBUG -fstack-protector-strong",
                 "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto"
             }
         }
