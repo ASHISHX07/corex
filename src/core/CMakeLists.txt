@@ -1,6 +1,7 @@
 find_package(Protobuf CONFIG REQUIRED)
 
 add_library(corex_core STATIC
+    src/transport/shared-memory.cpp
     src/math/statistics.cpp
 )
 
