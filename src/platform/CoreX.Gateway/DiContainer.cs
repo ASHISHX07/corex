@@ -4,6 +4,8 @@ internal static class CoreXDi
 {
     internal static void RegisterServices(IServiceCollection services, IConfiguration configuration)
     {
+        
+
         string BrokerName = configuration["ActiveBroker"] ?? 
             throw new InvalidOperationException("[PLATFORM] - Failed to get Broker name.");
 

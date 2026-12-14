@@ -93,21 +93,9 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
     public async Task OptionChainWsStream(
         IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
+        SpscRingBuffer buffer,
         CancellationToken cancellationToken = default)
     {
-        RegionConfig config = new("CoreX-Upstox-MarketData", SlotCount: 32, MaxPayloadBytes: 512 * 1024);
-        MemoryLimits.ConfigureMemoryLockBudget((nuint)MemoryDirectory.Capacity + (nuint)config.Capacity);
-
-        using var directory = new SharedMemory("CoreX-Directory", MemoryDirectory.Capacity);
-        using var shared = new SharedMemory(config.Name, config.Capacity);
-
-        var producer = new SpscRingProducer(shared, config);
-
-        MemoryDirectory.Publish(directory, [config]);
-
-        Console.WriteLine("Memory ready. Start C++ and press Enter.");
-        Console.ReadLine();
-
         cancellationToken.ThrowIfCancellationRequested();
 
         var windows = optionWindows.Values.SelectMany(x => x).ToArray();
@@ -184,15 +172,13 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         {
             while (!token.IsCancellationRequested)
             {
-                if (!producer.TryReserve(out Memory<byte> destination))
+                if (!buffer.TryReserve(out Memory<byte> destination))
                 {
                     long start = Stopwatch.GetTimestamp();
 
                     do
                     {
-                        token.ThrowIfCancellationRequested();
-
-                        if (Stopwatch.GetElapsedTime(start) >=TimeSpan.FromSeconds(1))
+                        if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 1)
                         {
                             throw new TimeoutException(
                                 "[PLATFORM] - Market data ring is full.");
@@ -200,25 +186,26 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
                         await Task.Delay(1, token);
                     }
-                    while (!producer.TryReserve(out destination));
-                    try
-                    {
-                        int? length = await UpstoxWsClient.ReceiveAsync(
-                            destination, token);
+                    while (!buffer.TryReserve(out destination));
+                }
 
-                        if (length is null)
-                        {
-                            producer.CancelReservation();
-                            return;
-                        }
+                try
+                {
+                    int? length = await UpstoxWsClient.ReceiveAsync(
+                        destination, token);
 
-                        producer.Publish(length.Value);
-                    }
-                    catch
+                    if (length is null)
                     {
-                        producer.CancelReservation();
-                        throw;
+                        buffer.CancelReservation();
+                        return;
                     }
+
+                    buffer.Publish(length.Value);
+                }
+                catch
+                {
+                    buffer.CancelReservation();
+                    throw;
                 }
             }
         }

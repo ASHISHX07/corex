@@ -4,6 +4,7 @@ internal class Upstox(
     HttpClient httpClient,
     IBrokerAuthenticator brokerAuthenticator,
     IOptions<BrokerOptions> brokerConfig,
+    SpscRingBuffer memoryBuffer,
     ILogger<Upstox> logger) : IBroker
 {
     private readonly BrokerOptions _brokerOptions = brokerConfig.Value;
@@ -207,6 +208,6 @@ internal class Upstox(
 
         var optionWindows = await GetOptionWindowsAsync(spotPrices, cancellationToken);
 
-        await stream.OptionChainWsStream(optionWindows, cancellationToken);
+        await stream.OptionChainWsStream(optionWindows, memoryBuffer, cancellationToken);
     }
 }

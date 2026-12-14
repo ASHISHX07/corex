@@ -30,7 +30,7 @@
 
 namespace corex::transport
 {
-    SharedMemory::SharedMemory(const std::string& name, std::size_t size) : _size { size }
+    SharedMemory::SharedMemory(const std::string& name, std::size_t size)
     {
         if (size == 0 || size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
             throw std::invalid_argument("[CORE] - Invalid mapping capacity " + std::to_string(size));
@@ -113,23 +113,30 @@ namespace corex::transport
         #else
             #error Unsupported platform
         #endif
-        _data = data;
+        _bytes = { static_cast<std::byte*>(data), size };
     }
 
     SharedMemory::~SharedMemory() noexcept
     {
         #if defined(_WIN32)
-            if (!UnmapViewOfFile(_data))
+            
+            if (!UnmapViewOfFile(_bytes.data()))
+            {
                 std::fprintf(stderr, "[CORE] - UnmapViewOfFile failed: %lu\n", static_cast<unsigned long>(GetLastError()));
+            }
+
         #elif defined(__linux__)
-            if (munmap(_data, _size) != 0)
+            if (munmap(_bytes.data(), _bytes.size()) != 0)
+            {
                 std::fprintf(stderr, "[CORE] - munmap failed: %d\n", errno);
+            }    
+
         #else
             #error Unsupported platform
         #endif
     }
 
-    void configure_memory_lock_budget(std::size_t locked_bytes)
+    void SharedMemory::configure_lock_budget(std::size_t locked_bytes)
     {
         if (locked_bytes == 0)
             throw std::invalid_argument("[CORE] - Invalid lock budget.");
@@ -138,30 +145,41 @@ namespace corex::transport
         constexpr std::size_t overhead = 4 * 1024 * 1024;
 
         if (locked_bytes > std::numeric_limits<std::size_t>::max() - overhead)
+        {
             throw std::overflow_error("[CORE] - Working-set size overflow.");
+        }
 
         const auto process = GetCurrentProcess();
 
-        SIZE_T minimum{}, maximum{};
+        SIZE_T minimum{};
+        SIZE_T maximum{};
 
         if (!GetProcessWorkingSetSize(process, &minimum, &maximum))
+        {
             throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "GetProcessWorkingSetSize");
+        }
 
-        const auto new_minimum = std::max(minimum, locked_bytes + overhead);
-        const auto new_maximum = std::max(maximum, new_minimum);
+        const auto required = locked_bytes + overhead;
 
-        if ((new_minimum != minimum || new_maximum != maximum) && 
-            !SetProcessWorkingSetSize(process, new_minimum, new_maximum)
-        )
-            throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "SetProcessWorkingSetSize");
-        
+        if (minimum >= required)
+            return;
+
+        if (!SetProcessWorkingSetSize(process, required, std::max(maximum, required)))
+        {
+            throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "SetProcessWorkingSetSize"
+            );
+        }
+
         #elif defined(__linux__)
+
         static_assert(sizeof(rlim_t) >= sizeof(std::size_t));
 
         struct rlimit limit{};
 
         if (getrlimit(RLIMIT_MEMLOCK, &limit) != 0)
+        {
             throw std::system_error(errno, std::generic_category(), "getrlimit");
+        }
 
         const auto required = static_cast<rlim_t>(locked_bytes);
 
@@ -169,15 +187,17 @@ namespace corex::transport
             return;
 
         if (limit.rlim_max < required)
+        {
             throw std::runtime_error("[CORE] - Insufficient RLIMIT_MEMLOCK hard limit.");
+        }
 
         limit.rlim_cur = required;
 
         if (setrlimit(RLIMIT_MEMLOCK, &limit) != 0)
+        {
             throw std::system_error(errno, std::generic_category(), "setrlimit");
+        }
 
-        #else
-            #error Unsupported platform
         #endif
     }
 }

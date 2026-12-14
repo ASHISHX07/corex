@@ -1,70 +1,112 @@
+using System.Numerics;
+using static System.Buffers.Binary.BinaryPrimitives;
+using static CoreX.Gateway.Transport.TransportLayout;
+using H = CoreX.Gateway.Transport.TransportLayout.ControlHeaderOffsets;
+using E = CoreX.Gateway.Transport.TransportLayout.EntryOffsets;
+using System.Diagnostics;
+
 namespace CoreX.Gateway.Memory;
+
+internal sealed record RegionConfig(
+    string Name,
+    int SlotCount,
+    int MaxPayloadBytes
+)
+{
+    public const int HeaderSize = Region.HeaderSize;
+    public const int SlotHeaderSize = Region.SlotHeaderSize;
+
+    public int Capacity
+    {
+        get
+        {
+            if (!BitOperations.IsPow2(SlotCount))
+                throw new ArgumentException("[PLATFORM] - Slot count must be a positive power of two.");
+
+            if (MaxPayloadBytes <= 0 || MaxPayloadBytes % Protocol.CacheLineSize != 0)
+                throw new ArgumentException( "[PLATFORM] - Invalid payload capacity.");
+
+            const int alignment = Region.AllocationAlignment;
+
+            long stride = SlotHeaderSize + (long)MaxPayloadBytes;
+            long size = HeaderSize + stride * SlotCount;
+
+            return checked((int)((size + alignment - 1) / alignment * alignment));
+        }
+    }
+}
 
 internal static class MemoryDirectory
 {
-    public const int Capacity = 4096;
-    private const uint Magic = 0x45524F43; // CORE
-    private const uint Version = 1;
-
-    private const int HeaderSize = 64;
-    private const int EntrySize = 80;
-    private const int NameSize = 64;
-
-    private const int MaxRegions = (Capacity - HeaderSize) / EntrySize;
+    public const int Capacity = Control.Capacity;
+    private const int MaxRegions = (Capacity - Control.HeaderSize) / Control.EntrySize;
 
     public static void Publish(SharedMemory directory, IReadOnlyList<RegionConfig> regions)
     {
-        if (directory.Size != Capacity)
-            throw new ArgumentException("[PLATFORM] - Invalid memory directory capacity.");
-
-        if (regions.Count is < 1 or > MaxRegions)
-            throw new ArgumentException("[PLATFORM] - Invalid memory region count.");
+        if (directory.Size != Capacity || regions.Count is < 1 or > MaxRegions)
+            throw new ArgumentException("[PLATFORM] - Invalid directory size or region count.");
 
         Span<byte> bytes = directory.GetSpan();
-        ref int state = ref MemoryMarshal.AsRef<int>(bytes);
 
-        if (Volatile.Read(ref state) != 0)
-            throw new InvalidOperationException("[PLATFORM] - Memory directory is already published or invalid.");
+        ref int state = ref MemoryMarshal.AsRef<int>(bytes[H.GatewayState..]);
 
+        if (Volatile.Read(ref state) != ProcessState.Initializing)
+            throw new InvalidOperationException("[PLATFORM] - Directory already published.");
+        
         HashSet<string> names = new(StringComparer.Ordinal);
-
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], Magic);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], Version);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], (uint)regions.Count);
 
         for (int i = 0; i < regions.Count; i++)
         {
             RegionConfig region = regions[i];
+            string name = region.Name;
 
-            ValidateName(region.Name);
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-            if (!names.Add(region.Name))
-                throw new ArgumentException("[PLATFORM] - Duplicacte memory region.");
+            if (name.Length >= Control.NameSize || !names.Add(name))
+                throw new ArgumentException("[PLATFORM] - Region name is too long or duplicated.");
 
-            Span<byte> entry = bytes.Slice(HeaderSize + i * EntrySize, EntrySize);
+            foreach (char c in name)
+            {
+                if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')
+                    throw new ArgumentException("[PLATFORM] - Invalid region name.");
+            }
+
+            int capacity = region.Capacity;
+
+            int offset = Control.HeaderSize + i * Control.EntrySize;
+
+            Span<byte> entry = bytes.Slice(offset, Control.EntrySize);
+
             entry.Clear();
 
-            Encoding.ASCII.GetBytes(region.Name.AsSpan(), entry[..NameSize]);
+            Encoding.ASCII.GetBytes(name.AsSpan(), entry.Slice(E.Name, Control.NameSize));
 
-            BinaryPrimitives.WriteUInt32LittleEndian(entry[64..], (uint)region.SlotCount);
-            BinaryPrimitives.WriteUInt32LittleEndian(entry[68..], (uint)region.MaxPayloadBytes);
-            BinaryPrimitives.WriteUInt32LittleEndian(entry[72..], (uint)region.Capacity);
+            WriteUInt32LittleEndian(entry[E.SlotCount..], (uint)region.SlotCount);
+            WriteUInt32LittleEndian(entry[E.MaxPayloadBytes..], (uint)region.MaxPayloadBytes);
+            WriteUInt32LittleEndian(entry[E.Capacity..], (uint)capacity);
         }
 
-        Volatile.Write(ref state, 1);
+        WriteUInt32LittleEndian(bytes[H.Magic..], Protocol.Magic);
+        WriteUInt32LittleEndian(bytes[H.Version..], Protocol.Version);
+        WriteInt64LittleEndian(bytes[H.SessionId..], Random.Shared.NextInt64(1, long.MaxValue));
+        WriteUInt32LittleEndian(bytes[H.RegionCount..], (uint)regions.Count);
+
+        Volatile.Write(ref state, ProcessState.Ready);
     }
 
-    private static void ValidateName(string name)
+    public static async Task WaitForCoreAsync( SharedMemory directory, CancellationToken token)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        long start = Stopwatch.GetTimestamp();
 
-        if (name.Length >= NameSize)
-            throw new ArgumentException($"[PLATFORM] - Region name: {name} is too long.");
-        
-        foreach (char c in name)
+        while (Volatile.Read(ref MemoryMarshal.AsRef<int>(directory.GetSpan()[H.CoreState..])) != ProcessState.Ready)
         {
-            if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')
-                throw new ArgumentException("[PLATFORM] - Invalid Memory region name.");
+            if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 60)
+            {
+                throw new TimeoutException(
+                    "[PLATFORM] - Core did not attach.");
+            }
+
+            await Task.Delay(100, token);
         }
     }
 }

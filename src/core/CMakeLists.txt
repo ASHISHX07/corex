@@ -1,13 +1,28 @@
 find_package(Protobuf CONFIG REQUIRED)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
+set(LAYOUT_SCRIPT "${PROJECT_SOURCE_DIR}/scripts/mapping.py")
+set(LAYOUT_SOURCE "${PROJECT_SOURCE_DIR}/shared/contracts/transport.layout")
+set(LAYOUT_DIR "${PROJECT_SOURCE_DIR}/shared/generated")
+set(LAYOUT_HEADER "${LAYOUT_DIR}/transport-layout.hpp")
+
+add_custom_command(
+    OUTPUT "${LAYOUT_HEADER}"
+    COMMAND "${Python3_EXECUTABLE}" "${LAYOUT_SCRIPT}" cpp
+    DEPENDS "${LAYOUT_SCRIPT}" "${LAYOUT_SOURCE}"
+    VERBATIM
+)
 
 add_library(corex_core STATIC
-    src/transport/shared-memory.cpp
+    src/memory/shared-memory.cpp
+    "${LAYOUT_HEADER}"
     # src/math/statistics.cpp
 )
 
 target_include_directories(corex_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
+    "${LAYOUT_DIR}"
 )
 
 target_link_libraries(corex_core PUBLIC

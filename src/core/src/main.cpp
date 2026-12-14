@@ -1,6 +1,6 @@
 #include "shared-memory.hpp"
 #include "memory-directory.hpp"
-#include "spsc-ring-consumer.hpp"
+#include "spsc-ring-buffer.hpp"
 
 #include <iostream>
 #include <chrono>
@@ -11,6 +11,8 @@
 #include <span>
 #include <exception>
 #include <stdexcept>
+#include <atomic>
+#include <memory>
 
 int main()
 {
@@ -18,7 +20,7 @@ int main()
 
     try
     {
-        configure_memory_lock_budget(directory_capacity);
+        SharedMemory::configure_lock_budget(directory_capacity);
 
         SharedMemory directory {
             "CoreX-Directory",
@@ -39,18 +41,28 @@ int main()
         if (config.capacity > max_budget - directory_capacity)
             throw std::runtime_error("Memory budget exceeded.");
 
-        configure_memory_lock_budget(
-            directory_capacity + config.capacity);
+        SharedMemory::configure_lock_budget(directory_capacity + config.capacity);
 
         SharedMemory shared {
             config.name,
             config.capacity
         };
 
-        SpscRingConsumer consumer { shared, config };
+        SpscRingBuffer consumer { shared, config };
+
+        auto* address =
+            directory.bytes().data() +
+            layout::ControlHeaderOffsets::CoreState;
+
+        auto* state =
+            std::start_lifetime_as<std::int32_t>(address);
+
+        std::atomic_ref<std::int32_t> { *state }.store(
+            layout::ProcessState::Ready,
+            std::memory_order_release);
 
         std::cout << "[CORE] - Attached to "
-          << config.name << std::endl;
+            << config.name << std::endl;
 
         std::uint64_t messages {};
         std::uint64_t total_bytes {};

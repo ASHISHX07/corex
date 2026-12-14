@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared-memory.hpp"
+#include "transport-layout.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -12,15 +13,17 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace corex::transport
 {
+    inline constexpr std::size_t directory_capacity { layout::Control::Capacity };
+
     struct RegionConfig
     {
-        static constexpr std::size_t header_size { 256 };
-        static constexpr std::size_t slot_header_size { 64 };
-        static constexpr std::size_t allocation_alignment { 4096 };
+        static constexpr std::size_t header_size { layout::Region::HeaderSize };
+        static constexpr std::size_t slot_header_size { layout::Region::SlotHeaderSize};
 
         std::string name;
         std::uint32_t slot_count;
@@ -28,113 +31,108 @@ namespace corex::transport
         std::uint32_t capacity;
     };
 
-    inline constexpr std::size_t directory_capacity { 4096 };
-
     [[nodiscard]]
     inline std::vector<RegionConfig> read_directory(SharedMemory& directory)
     {
-        constexpr std::uint32_t magic { 0x45524F43 };
-        constexpr std::uint32_t version { 1 };
+        namespace H = layout::ControlHeaderOffsets;
+        namespace E = layout::EntryOffsets;
+        namespace C = layout::Control;
+        using State = std::atomic_ref<std::int32_t>;
 
-        constexpr std::size_t header_size { 64 };
-        constexpr std::size_t entry_size { 80 };
-        constexpr std::size_t name_size { 64 };
-
-        constexpr auto max_regions = (directory_capacity - header_size) / entry_size;
-
-        using State = std::int32_t;
-        using AtomicState = std::atomic_ref<State>;
-
-        static_assert(AtomicState::is_always_lock_free);
+        static_assert(State::is_always_lock_free);
         static_assert(std::endian::native == std::endian::little);
 
         auto bytes = directory.bytes();
 
-        if (bytes.size() != directory_capacity || 
-            reinterpret_cast<std::uintptr_t>(bytes.data()) % AtomicState::required_alignment != 0)
-            throw std::runtime_error("[CORE] - Invalid memory directory.");
+        if (bytes.size() != directory_capacity)
+            throw std::runtime_error("[CORE] - Invalid directory size.");
 
-        auto* state_ptr = std::start_lifetime_as<State>(bytes.data());
+        auto* address = bytes.data() + H::GatewayState;
 
-        AtomicState state { *state_ptr };
+        if (reinterpret_cast<std::uintptr_t>(address) % State::required_alignment != 0)
+            throw std::runtime_error("[CORE] - Misaligned gateway state.");
 
-        if (state.load(std::memory_order_acquire) != 1)
-            throw std::runtime_error("[CORE] - Memory Directory is not ready.");
+        State gateway { *std::start_lifetime_as<std::int32_t>(address) };
 
-        const auto read_u32 = [](const std::byte* address)
+        if (gateway.load(std::memory_order_acquire) != layout::ProcessState::Ready)
+            throw std::runtime_error("[CORE] - Gateway is not ready.");
+
+        const auto read = [](const std::byte* p)
         {
-            std::uint32_t value{};
-            std::memcpy(&value, address, sizeof(value));
+            std::uint32_t value;
+            std::memcpy(&value, p, sizeof(value));
             return value;
         };
 
-        if (read_u32(bytes.data() + 4) != magic || read_u32(bytes.data() + 8) != version)
-            throw std::runtime_error("[CORE] - Incomplete memory directory.");
+        if (read(bytes.data() + H::Magic) != layout::Protocol::Magic ||
+            read(bytes.data() + H::Version) != layout::Protocol::Version)
+            throw std::runtime_error("[CORE] - Incompatible directory.");
 
-        const auto count = read_u32(bytes.data() + 12);
+        constexpr auto limit = (directory_capacity - C::HeaderSize) / C::EntrySize;
 
-        if (count == 0 || count > max_regions)
+        const auto count = read(bytes.data() + H::RegionCount);
+
+        if (count == 0 || count > limit)
             throw std::runtime_error("[CORE] - Invalid region count.");
 
         std::vector<RegionConfig> regions;
         regions.reserve(count);
 
-        for (std::uint32_t i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < count; ++i)
         {
-            const auto entry = bytes.subspan(header_size + i * entry_size, entry_size);
-            const auto name_bytes = entry.first(name_size);
-            const auto end = std::find(name_bytes.begin(), name_bytes.end(), std::byte { 0 });
+            const auto* entry =
+                bytes.data() + C::HeaderSize + i * C::EntrySize;
 
-            if (end == name_bytes.begin() || end == name_bytes.end())
-                throw std::runtime_error("[CORE] - Invalid memory region name.");
+            const auto* name =
+                reinterpret_cast<const char*>(entry + E::Name);
 
-            std::string name (static_cast<std::size_t>(end - name_bytes.begin()), '\0');
+            const auto* end =
+                std::find(name, name + C::NameSize, '\0');
 
-            std::memcpy(name.data(), name_bytes.data(), name.size());
+            if (end == name || end == name + C::NameSize)
+                throw std::runtime_error("[CORE] - Empty or unterminated region name.");
 
-            if (name.find_first_not_of(
+            RegionConfig region {
+                std::string(name, end),
+                read(entry + E::SlotCount),
+                read(entry + E::MaxPayloadBytes),
+                read(entry + E::Capacity)
+            };
+
+            if (region.name.find_first_not_of(
                     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
                     "abcdefghijklmnopqrstuvwxyz"
                     "0123456789-_") != std::string::npos)
-                throw std::runtime_error("[CORE] - Invalid memory region name.");
+                throw std::runtime_error("[CORE] - Invalid region name.");
 
-            RegionConfig config {
-                name,
-                read_u32(entry.data() + 64),
-                read_u32(entry.data() + 68),
-                read_u32(entry.data() + 72),
-            };
+            if (std::ranges::find(
+                    regions, region.name, &RegionConfig::name) != regions.end())
+                throw std::runtime_error("[CORE] - Duplicate region name.");
 
-            if (!std::has_single_bit(config.slot_count) ||
-                config.max_payload_bytes == 0 ||
-                config.max_payload_bytes % 64 != 0)
-                throw std::runtime_error("[CORE] - Invalid memory region configuration.");
+            if (!std::has_single_bit(region.slot_count) ||
+                region.max_payload_bytes == 0 ||
+                region.max_payload_bytes % layout::Protocol::CacheLineSize != 0)
+                throw std::runtime_error("[CORE] - Invalid slot configuration.");
 
-            const std::uint64_t size =
-                RegionConfig::header_size +
-                static_cast<std::uint64_t>(config.slot_count) *
-                (RegionConfig::slot_header_size + static_cast<std::uint64_t>(config.max_payload_bytes));
+            constexpr std::uint64_t alignment =
+                layout::Region::AllocationAlignment;
 
-            constexpr auto alignment = RegionConfig::allocation_alignment;
-            const auto expected = (size + alignment - 1) / alignment * alignment;
+            const std::uint64_t stride =
+                std::uint64_t{region.max_payload_bytes} +
+                RegionConfig::slot_header_size;
 
-            if (expected != config.capacity || expected > std::numeric_limits<int>::max())
-                throw std::runtime_error("[CORE] - Invalid memory region capacity.");
+            const auto size =
+                RegionConfig::header_size + stride * region.slot_count;
 
-            if (std::any_of(
-                regions.begin(), regions.end(),
-                [&](const RegionConfig& existing)
-                {
-                    return existing.name == config.name;
-                }
-            ))
-            {
-                throw std::runtime_error("[CORE] - Duplicate memory region name.");
-            }
+            const auto expected =
+                (size + alignment - 1) / alignment * alignment;
 
-            regions.push_back(config);
+            if (expected != region.capacity ||
+                expected > std::numeric_limits<int>::max())
+                throw std::runtime_error("[CORE] - Invalid region capacity.");
+
+            regions.push_back(std::move(region));
         }
-
         return regions;
     }
 }

@@ -3,6 +3,7 @@ global using System;
 global using System.IO;
 global using System.Data;
 global using System.Net;
+global using System.Numerics;
 global using System.Net.Sockets;
 global using System.Net.Http;
 global using System.Net.WebSockets;

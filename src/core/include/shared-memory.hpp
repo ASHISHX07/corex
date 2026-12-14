@@ -6,11 +6,11 @@
 
 namespace corex::transport
 {
-    void configure_memory_lock_budget(std::size_t locked_bytes);
-
     class SharedMemory final
     {
     public:
+        static void configure_lock_budget(std::size_t bytes);
+
         SharedMemory(const std::string& name, std::size_t size);
         ~SharedMemory() noexcept;
 
@@ -23,24 +23,17 @@ namespace corex::transport
         [[nodiscard]]
         std::span<std::byte> bytes() noexcept
         {
-            return {
-                static_cast<std::byte*>(_data),
-                _size
-            };
+            return _bytes;
         }
 
         [[nodiscard]]
         std::span<const std::byte> bytes() const noexcept
         {
-            return {
-                static_cast<const std::byte*>(_data),
-                _size
-            };
+            return _bytes;
         }
 
         private:
-            void* _data = nullptr;
-            std::size_t _size;
+            std::span<std::byte> _bytes;
     };  
 
 }
