@@ -31,31 +31,110 @@ namespace corex::transport
         std::uint32_t capacity;
     };
 
-    [[nodiscard]]
-    inline std::vector<RegionConfig> read_directory(SharedMemory& directory)
+    class MemoryDirectory final
+    {
+    private:
+        using State = std::atomic_ref<std::int32_t>;
+
+        SharedMemory _memory;
+        State _gateway;
+        State _core;
+
+        bool _ready = false;
+
+        static SharedMemory open_directory(const std::string& name)
+        {
+            SharedMemory::configure_lock_budget(directory_capacity);
+            return SharedMemory{name, directory_capacity};
+        }
+
+        State bind_state(std::size_t offset)
+        {
+            static_assert(State::is_always_lock_free);
+
+            if (offset > _memory.bytes().size() || _memory.bytes().size() - offset < sizeof(std::int32_t))
+            {
+                throw std::runtime_error("Invalid state offset.");
+            }
+            auto* address = _memory.bytes().data() + offset;
+
+            if (reinterpret_cast<std::uintptr_t>(address) % State::required_alignment != 0)
+            {
+                throw std::runtime_error("Misaligned process state.");
+            }
+
+            return State{ *std::start_lifetime_as<std::int32_t>(address) };
+        }
+
+        std::vector<RegionConfig> read_regions() const;
+
+    public:
+        const std::vector<RegionConfig> regions;
+
+        explicit MemoryDirectory(const std::string& name)
+            : _memory(open_directory(name)),
+            _gateway{bind_state(layout::ControlHeaderOffsets::GatewayState)},
+            _core{bind_state(layout::ControlHeaderOffsets::CoreState)},
+            regions{read_regions()}
+        {
+            constexpr std::size_t max_locked_bytes = 256ULL * 1024 * 1024;
+
+            static_assert(directory_capacity <= max_locked_bytes);
+
+            std::size_t total = directory_capacity;
+
+            for (const auto& region : regions)
+            {
+                if (region.capacity > max_locked_bytes - total)
+                    throw std::runtime_error("Memory budget exceeded.");
+
+                total += region.capacity;
+            }
+
+            SharedMemory::configure_lock_budget(total);
+        }
+
+        [[nodiscard]]
+        bool gateway_ready() const noexcept
+        {
+            return _gateway.load(std::memory_order_acquire) == layout::ProcessState::Ready;
+        }
+
+        void mark_ready()
+        {
+            std::int32_t expected = layout::ProcessState::Initializing;
+
+            if (!_core.compare_exchange_strong(expected, layout::ProcessState::Ready, std::memory_order_acq_rel))
+            {
+                throw std::runtime_error("[CORE] - session already in use or stopped.");
+            }
+            _ready = true;
+        }
+
+        ~MemoryDirectory() noexcept
+        {
+            if (_ready)
+            {
+                _core.store(layout::ProcessState::Stopped, std::memory_order_release);
+            }
+        }
+    };
+
+    inline std::vector<RegionConfig> MemoryDirectory::read_regions() const
     {
         namespace H = layout::ControlHeaderOffsets;
         namespace E = layout::EntryOffsets;
         namespace C = layout::Control;
-        using State = std::atomic_ref<std::int32_t>;
 
-        static_assert(State::is_always_lock_free);
         static_assert(std::endian::native == std::endian::little);
 
-        auto bytes = directory.bytes();
+        if (!gateway_ready())
+            throw std::runtime_error("[CORE] - Gateway is not ready.");
+
+        const auto bytes = _memory.bytes();
 
         if (bytes.size() != directory_capacity)
             throw std::runtime_error("[CORE] - Invalid directory size.");
-
-        auto* address = bytes.data() + H::GatewayState;
-
-        if (reinterpret_cast<std::uintptr_t>(address) % State::required_alignment != 0)
-            throw std::runtime_error("[CORE] - Misaligned gateway state.");
-
-        State gateway { *std::start_lifetime_as<std::int32_t>(address) };
-
-        if (gateway.load(std::memory_order_acquire) != layout::ProcessState::Ready)
-            throw std::runtime_error("[CORE] - Gateway is not ready.");
 
         const auto read = [](const std::byte* p)
         {

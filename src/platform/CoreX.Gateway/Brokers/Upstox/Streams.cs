@@ -98,30 +98,11 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var windows = optionWindows.Values.SelectMany(x => x).ToArray();
-        int capacity = optionWindows.Count;
-
-        foreach (var window in windows)
-            capacity += window.StrikeCount * 2;
-
-        List<string> instruments = new(capacity);
+        List<string> instruments = new(optionWindows.Count);
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            instruments.Clear();
-            instruments.AddRange(optionWindows.Keys);
-
-            foreach (var window in windows)
-            {
-                foreach (ref readonly var strike in window.ActiveStrikes)
-                {
-                    if (strike.CE is not null)
-                        instruments.Add(strike.CE);
-
-                    if (strike.PE is not null)
-                        instruments.Add(strike.PE);
-                }
-            }
+            BuildSubscriptions(optionWindows, instruments);
 
             try
             {
@@ -129,7 +110,8 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
                 await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
 
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                Task receiveTask = ReceiveAsync(session.Token);
+
+                Task receiveTask = ReceiveAsync(buffer, session.Token);
                 Task optionManagementTask = ManageOptionWindowsAsync(optionWindows, session.Token);
                 Task completed = await Task.WhenAny(receiveTask, optionManagementTask);
 
@@ -146,13 +128,10 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
             }
             catch (WebSocketException ex)
             {
-                logger.LogWarning(ex, "[PLATFORM] - WEBSOCKET connection failed.");
+                logger.LogWarning(ex, "[PLATFORM] - WebSocket connection failed.");
             }
             catch (HttpRequestException ex)
-                when (ex.StatusCode is null or
-                    HttpStatusCode.RequestTimeout or
-                    HttpStatusCode.TooManyRequests ||
-                    (int)ex.StatusCode >= 500)
+                when (ex.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)ex.StatusCode >= 500)
             {
                 logger.LogWarning(ex, "[PLATFORM] - Temporary HTTP failure.");
             }
@@ -165,49 +144,61 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
             logger.LogInformation("[PLATFORM] - Reconnecting Upstox feed...");
 
-            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(2),cancellationToken);
         }
+    }
 
-        async Task ReceiveAsync(CancellationToken token)
+    async Task ReceiveAsync(SpscRingBuffer buffer, CancellationToken token)
+    {
+        while (true)
         {
-            while (!token.IsCancellationRequested)
+            Memory<byte> destination = await buffer.ReserveAsync(token);
+
+            try
             {
-                if (!buffer.TryReserve(out Memory<byte> destination))
-                {
-                    long start = Stopwatch.GetTimestamp();
+                int? length = await UpstoxWsClient.ReceiveAsync(destination, token);
 
-                    do
-                    {
-                        if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 1)
-                        {
-                            throw new TimeoutException(
-                                "[PLATFORM] - Market data ring is full.");
-                        }
-
-                        await Task.Delay(1, token);
-                    }
-                    while (!buffer.TryReserve(out destination));
-                }
-
-                try
-                {
-                    int? length = await UpstoxWsClient.ReceiveAsync(
-                        destination, token);
-
-                    if (length is null)
-                    {
-                        buffer.CancelReservation();
-                        return;
-                    }
-
-                    buffer.Publish(length.Value);
-                }
-                catch
+                if (length is null)
                 {
                     buffer.CancelReservation();
-                    throw;
+                    return;
                 }
+
+                buffer.Publish(length.Value);
             }
+            catch
+            {
+                buffer.CancelReservation();
+                throw;
+            }
+        }
+    }
+
+    private static void BuildSubscriptions(
+        IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
+        List<string> instruments)
+    {
+        instruments.Clear();
+        instruments.AddRange(optionWindows.Keys);
+
+        foreach (var windows in optionWindows.Values)
+        {
+            foreach (var window in windows)
+                AddStrikes(instruments, window.ActiveStrikes);
+        }
+    }
+
+    private static void AddStrikes(
+        List<string> instruments,
+        ReadOnlySpan<UpstoxOptionsWindow.Strike> strikes)
+    {
+        foreach (ref readonly var strike in strikes)
+        {
+            if (strike.CE is not null)
+                instruments.Add(strike.CE);
+
+            if (strike.PE is not null)
+                instruments.Add(strike.PE);
         }
     }
 
@@ -220,8 +211,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         List<string> subscribe = [];
         List<string> unsubscribe = [];
 
-        await foreach (var quotes in LtpStreamAsync(
-            underlyings, cancellationToken))
+        await foreach (var quotes in LtpStreamAsync(underlyings, cancellationToken))
         {
             subscribe.Clear();
             unsubscribe.Clear();
@@ -239,17 +229,8 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
                 {
                     var (entering, leaving) = window.UpdateWindow(quote.Ltp);
 
-                    foreach (ref readonly var strike in entering.Span)
-                    {
-                        if (strike.CE is not null) subscribe.Add(strike.CE);
-                        if (strike.PE is not null) subscribe.Add(strike.PE);
-                    }
-
-                    foreach (ref readonly var strike in leaving.Span)
-                    {
-                        if (strike.CE is not null) unsubscribe.Add(strike.CE);
-                        if (strike.PE is not null) unsubscribe.Add(strike.PE);
-                    }
+                    AddStrikes(subscribe, entering.Span);
+                    AddStrikes(unsubscribe, leaving.Span);
                 }
             }
 

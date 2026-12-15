@@ -1,5 +1,6 @@
 find_package(Protobuf CONFIG REQUIRED)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+find_package(Threads REQUIRED)
 
 set(LAYOUT_SCRIPT "${PROJECT_SOURCE_DIR}/scripts/mapping.py")
 set(LAYOUT_SOURCE "${PROJECT_SOURCE_DIR}/shared/contracts/transport.layout")
@@ -15,6 +16,7 @@ add_custom_command(
 
 add_library(corex_core STATIC
     src/memory/shared-memory.cpp
+    src/engine/engine.cpp
     "${LAYOUT_HEADER}"
     # src/math/statistics.cpp
 )
@@ -42,4 +44,7 @@ add_executable(corex
     src/main.cpp    
 )
 
-target_link_libraries(corex PRIVATE corex_core)
+target_link_libraries(corex PRIVATE
+    corex_core
+    Threads::Threads
+)

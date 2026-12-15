@@ -23,15 +23,9 @@ int main(int argc, char** argv)
                 "Expected a test directory name.");
 
         // Open the control directory.
+        MemoryDirectory directory{ argv[1] };
 
-        SharedMemory::configure_lock_budget(directory_capacity);
-
-        SharedMemory directory {
-            argv[1],
-            directory_capacity
-        };
-
-        const auto configs = read_directory(directory);
+        const auto& configs = directory.regions;
 
         if (configs.size() != 1 ||
             configs[0].slot_count != 4 ||
@@ -45,15 +39,13 @@ int main(int argc, char** argv)
 
         // Open the data region.
 
-        SharedMemory::configure_lock_budget(
-            directory_capacity + config.capacity);
-
         SharedMemory shared {
             config.name,
             config.capacity
         };
 
         SpscRingBuffer ring { shared, config };
+        directory.mark_ready();
 
         constexpr std::size_t lengths[] {
             47045, 39488, 65536, 4, 513

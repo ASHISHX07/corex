@@ -109,4 +109,12 @@ internal static class MemoryDirectory
             await Task.Delay(100, token);
         }
     }
+
+    public static void RequestStop(SharedMemory directory)
+    {
+        ref int state = ref MemoryMarshal.AsRef<int>(
+            directory.GetSpan()[H.GatewayState..]);
+
+        Volatile.Write(ref state, ProcessState.Stopping);
+    }
 }

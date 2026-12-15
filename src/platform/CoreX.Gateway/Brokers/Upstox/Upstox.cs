@@ -44,10 +44,9 @@ internal class Upstox(
         {
             logger.LogInformation("[PLATFORM] - Logged in as {Username}", _profileInfo.Data.Username);
         }
-        await Stream(cancellationToken);
     }
 
-    public async Task<(HttpStatusCode? StatusCode, UpstoxProfileInfo? Profile)> TryGetProfileInfoAsync(CancellationToken cancellationToken = default)
+    private async Task<(HttpStatusCode? StatusCode, UpstoxProfileInfo? Profile)> TryGetProfileInfoAsync(CancellationToken cancellationToken = default)
     {
         _session = await CacheHandler.ReadSessionAsync(cancellationToken);
 
@@ -196,7 +195,7 @@ internal class Upstox(
         return optionWindows;
     }
 
-    public async Task Stream(CancellationToken cancellationToken = default)
+    public async Task StreamMarketDataAsync(CancellationToken cancellationToken = default)
     {
         using var stream = new UpstoxDataStreams(_httpclient, _brokerOptions, logger);
         var quotes = await stream.GetQuoteAsync(_brokerOptions.OptionChains.Keys.ToArray(), cancellationToken);

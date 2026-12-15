@@ -22,10 +22,11 @@ internal class CoreXPlatfrom
         builder.Logging.Services.AddSingleton<ILoggerProvider, GatewayFileLoggerProvider>();
         CoreXDi.RegisterServices(builder.Services, builder.Configuration);
 
-        var config = new RegionConfig("CoreX-MarketData-0", 32, 256 * 1024);
+        string directoryName = $"CoreX-{Guid.NewGuid():N}";
+        var config = new RegionConfig($"{directoryName}-MarketData", 32, 256 * 1024);
         SharedMemory.ConfigureLockBudget(config);
 
-        using var directory = new SharedMemory("CoreX-Directory", MemoryDirectory.Capacity);
+        using var directory = new SharedMemory(directoryName, MemoryDirectory.Capacity);
         using var shared = new SharedMemory(config.Name, config.Capacity);
 
         var ring = new SpscRingBuffer(shared, config);
@@ -39,13 +40,9 @@ internal class CoreXPlatfrom
             await host.StartAsync(stoppingToken);
 
             MemoryDirectory.Publish(directory, [config]);
-            Console.WriteLine("[PLATFORM] - Waiting for corex...");
-
-            await MemoryDirectory.WaitForCoreAsync(directory, stoppingToken);
-
-            var broker = host.Services.GetRequiredService<IBroker>();
-
-            await broker.LoginAsync(stoppingToken);
+            Console.WriteLine("[PLATFORM] - Waiting for core...");
+            
+            await RunSessionAsync(host.Services, directory, directoryName, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -60,6 +57,90 @@ internal class CoreXPlatfrom
             finally
             {
                 await PerformanceProfiler.CloseAsync();
+            }
+        }
+    }
+
+    private static async Task RunSessionAsync(
+        IServiceProvider services,
+        SharedMemory directory,
+        string directoryName,
+        CancellationToken stoppingToken)
+    {
+        stoppingToken.ThrowIfCancellationRequested();
+
+        string path = Path.Combine(
+            AppContext.BaseDirectory,
+            OperatingSystem.IsWindows() ? "corex.exe" : "corex");
+
+        var start = new ProcessStartInfo(path)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            ArgumentList = { directoryName }
+        };
+
+        using var session =
+            CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+
+        using var core = Process.Start(start)
+            ?? throw new InvalidOperationException(
+                "[PLATFORM] - Could not start CoreX.");
+
+        Task exited = core.WaitForExitAsync();
+
+        async Task RunFeedAsync()
+        {
+            await MemoryDirectory.WaitForCoreAsync(directory, session.Token);
+
+            session.Token.ThrowIfCancellationRequested();
+
+            var broker = services.GetRequiredService<IBroker>();
+
+            await broker.LoginAsync(session.Token);
+            await broker.StreamMarketDataAsync(session.Token);
+        }
+
+        try
+        {
+            Task feed = RunFeedAsync();
+
+            if (await Task.WhenAny(feed, exited) == exited)
+            {
+                session.Cancel();
+
+                try
+                {
+                    await feed;
+                }
+                catch (OperationCanceledException)
+                    when (session.IsCancellationRequested)
+                {
+                }
+
+                stoppingToken.ThrowIfCancellationRequested();
+
+                throw new InvalidOperationException($"[PLATFORM] - CoreX exited unexpectedly with code {core.ExitCode}.");
+            }
+
+            await feed;
+        }
+        finally
+        {
+            MemoryDirectory.RequestStop(directory);
+
+            try
+            {
+                await exited.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException)
+            {
+                if (!core.HasExited)
+                    core.Kill();
+
+                await exited;
+
+                Console.Error.WriteLine("[PLATFORM] - CoreX shutdown timed out.");
             }
         }
     }

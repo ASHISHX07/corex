@@ -1,100 +1,71 @@
-#include "shared-memory.hpp"
-#include "memory-directory.hpp"
-#include "spsc-ring-buffer.hpp"
+#include "corex/engine.hpp"
 
-#include <iostream>
-#include <chrono>
-#include <thread>
-#include <cstddef>
-#include <cstring>
-#include <cstdint>
-#include <span>
+#include <csignal>
+#include <cstdlib>
 #include <exception>
-#include <stdexcept>
-#include <atomic>
-#include <memory>
+#include <thread>
+#include <iostream>
 
-int main()
+#if defined(_WIN32)
+    #include <windows.h>
+#elif defined(__linux__)
+    #include <cerrno>
+    #include <unistd.h>
+#else
+    #error Unsupported Platform
+#endif
+
+namespace
 {
-    using namespace corex::transport;
+    void watch_gateway() noexcept
+    {
+        char byte;
+
+#if defined(_WIN32)
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD count = 0;
+
+        while (ReadFile(input, &byte, 1, &count, nullptr) && count != 0)
+        {
+        }
+#elif defined(__linux__)
+        for (;;)
+        {
+            const auto n = ::read(STDIN_FILENO, &byte, 1);
+
+            if (n > 0 || (n < 0 && errno == EINTR))
+                continue;
+
+            break;
+        }
+#else
+        #error Unsupported Platform
+#endif
+        // The gateway keeps its writer open until the engine exits.
+        std::_Exit(3);
+    }
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 2 || !argv[1][0])
+    {
+        std::cerr << "[CORE] - Start Corex.Gateway to launch the engine.\n";
+        return 2;
+    }
+
+    // Gateway coordinates graceful shutdown.
+    std::signal(SIGINT, SIG_IGN);
 
     try
     {
-        SharedMemory::configure_lock_budget(directory_capacity);
-
-        SharedMemory directory {
-            "CoreX-Directory",
-            directory_capacity
-        };
-
-        const auto configs = read_directory(directory);
-
-        if (configs.size() != 1)
-            throw std::runtime_error("Unexpected region count.");
-
-        const auto& config = configs.front();
-
-        constexpr std::size_t max_budget {
-            256ULL * 1024 * 1024
-        };
-
-        if (config.capacity > max_budget - directory_capacity)
-            throw std::runtime_error("Memory budget exceeded.");
-
-        SharedMemory::configure_lock_budget(directory_capacity + config.capacity);
-
-        SharedMemory shared {
-            config.name,
-            config.capacity
-        };
-
-        SpscRingBuffer consumer { shared, config };
-
-        auto* address =
-            directory.bytes().data() +
-            layout::ControlHeaderOffsets::CoreState;
-
-        auto* state =
-            std::start_lifetime_as<std::int32_t>(address);
-
-        std::atomic_ref<std::int32_t> { *state }.store(
-            layout::ProcessState::Ready,
-            std::memory_order_release);
-
-        std::cout << "[CORE] - Attached to "
-            << config.name << std::endl;
-
-        std::uint64_t messages {};
-        std::uint64_t total_bytes {};
-
-        const auto process_message =
-            [&](std::span<const std::byte> payload)
-            {
-                ++messages;
-                total_bytes += payload.size();
-            };
-
-        while (true)
-        {
-            if (!consumer.try_consume(process_message))
-            {
-                std::this_thread::sleep_for(
-                    std::chrono::microseconds(100));
-
-                continue;
-            }
-
-            if (messages == 1 || messages % 100 == 0)
-            {
-                std::cout << "[CORE] - Messages: " << messages
-                        << " | Total bytes: " << total_bytes
-                        << std::endl;
-            }
-        }
+        std::thread(watch_gateway).detach();
+        corex::run_engine(argv[1]);
+        return 0;
     }
-    catch (const std::exception& e)
+    catch (const std::exception& error)
     {
-        std::cerr << e.what() << '\n';
+        std::cerr << "[CORE] - " << error.what() << '\n';
         return 1;
     }
 }

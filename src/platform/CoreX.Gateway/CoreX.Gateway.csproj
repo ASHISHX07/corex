@@ -44,6 +44,20 @@
         Link="Shared/generated/TransportLayout.g.cs" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <CoreFile>corex</CoreFile>
+    <CoreFile Condition="'$(OS)' == 'Windows_NT'">corex.exe</CoreFile>
+    <CoreBinary>../../../build/$(Configuration.ToLowerInvariant())/src/core/$(CoreFile)</CoreBinary>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(CoreBinary)"
+          Condition="Exists('$(CoreBinary)')"
+          Link="$(CoreFile)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <Target Name="GenerateTransportLayout"
       BeforeTargets="CoreCompile"
       Inputs="../../../scripts/mapping.py;../../../shared/contracts/transport.layout"

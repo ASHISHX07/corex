@@ -1,4 +1,5 @@
 using static CoreX.Gateway.Transport.TransportLayout;
+using System.Diagnostics;
 
 namespace CoreX.Gateway.Memory;
 
@@ -54,8 +55,44 @@ internal sealed class SpscRingBuffer
 
         payload = _memory.Slice(offset + Region.SlotHeaderSize, _maxPayloadBytes);
         _reservedOffset = offset;
-
         return true;
+    }
+
+    public ValueTask<Memory<byte>> ReserveAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+
+        return TryReserve(out var payload)
+            ? ValueTask.FromResult(payload)
+            : WaitForSlotAsync(token);
+    }
+
+    private async ValueTask<Memory<byte>> WaitForSlotAsync(CancellationToken token)
+    {
+        long start = Stopwatch.GetTimestamp();
+
+        for (int i = 0; i < 16; i++)
+        {
+            token.ThrowIfCancellationRequested();
+
+            Thread.SpinWait(8);
+
+            if (TryReserve(out var payload))
+                return payload;
+        }
+
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (TryReserve(out var payload))
+                return payload;
+
+            if (Stopwatch.GetElapsedTime(start).TotalSeconds >= 1)
+                throw new TimeoutException("[PLATFORM] - Market data ring is full.");
+
+            await Task.Yield();
+        }
     }
 
     public void Publish(int length)
