@@ -190,6 +190,8 @@ internal class Upstox(
             }
 
             optionWindows.Add(underlying, windows);
+
+            logger.LogInformation("[PLATFORM] - {Underlying}: {Count} expiry window(s)", underlying, windows.Count);
         }
 
         return optionWindows;

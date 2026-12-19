@@ -54,4 +54,8 @@ namespace corex::transport::layout
 	{
         inline constexpr int PayloadLength = { 0 };
     }
+    namespace Limits
+	{
+        inline constexpr int MaxLockedBytes = { 268435456 };
+    }
 }

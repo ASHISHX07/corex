@@ -12,6 +12,9 @@ internal sealed class SpscRingBuffer
 
     private ulong _writeSequence;
     private int _reservedOffset = -1;
+    private int _largestPayload;
+    /// <summary>Largest message published so far, in bytes. Safe to read from any thread.</summary>
+    public int LargestPayload => Volatile.Read(ref _largestPayload);
 
     public SpscRingBuffer(SharedMemory shared, RegionConfig config)
     {
@@ -102,6 +105,9 @@ internal sealed class SpscRingBuffer
 
         if (length < 0 || length > _maxPayloadBytes)
             throw new ArgumentOutOfRangeException(nameof(length));
+
+        if (length > _largestPayload)
+            Volatile.Write(ref _largestPayload, length);
 
         int offset = _reservedOffset + SlotHeaderOffsets.PayloadLength;
 

@@ -19,10 +19,12 @@ internal class UpstoxWSFeedV3(
         full,
         full_d30
     }
+    internal const Mode DefaultFeedMode = Mode.full;
     private int symbolUpdateCounts = 0;
     private Utf8JsonWriter? _sendWriter;
     private readonly byte[] _overflowProbe = new byte[1];
-    private readonly ArrayBufferWriter<byte> _sendBuffer = new(64 * 1024);
+    private const long DrainLimit = 64L * 1024 * 1024;
+    private readonly ArrayBufferWriter<byte> _sendBuffer = new(256 * 1024);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     /// <summary>
@@ -113,16 +115,13 @@ internal class UpstoxWSFeedV3(
         while (true)
         {
             Memory<byte> target = received == destination.Length ? _overflowProbe : destination[received..];
-
             var result = await socket.ReceiveAsync(target, cancellationToken);
 
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 await DisconnectAsync(cancellationToken);
 
-                logger.LogInformation(
-                    "[PLATFORM] - WebSocket closed. Status: {Status}",
-                    socket.CloseStatus);
+                logger.LogInformation("[PLATFORM] - WebSocket closed. Status: {Status}", socket.CloseStatus);
 
                 return null;
             }
@@ -130,8 +129,26 @@ internal class UpstoxWSFeedV3(
             if (result.MessageType != WebSocketMessageType.Binary)
                 throw new InvalidOperationException("[PLATFORM] - Unexpected WebSocket message type.");
 
+             // Does not fit. Count the rest of the message so the error can say how big it is.
             if (result.Count > destination.Length - received)
-                throw new InvalidOperationException($"[PLATFORM] - Message exceeds {destination.Length} bytes.");
+            {
+                long total = (long)received + result.Count;
+                bool complete = result.EndOfMessage;
+                byte[] scratch = new byte[16 * 1024];   // failure path only
+
+                while (!complete && total < DrainLimit)
+                {
+                    var rest = await socket.ReceiveAsync(scratch, cancellationToken);
+
+                    if (rest.MessageType == WebSocketMessageType.Close)
+                        break;
+
+                    total += rest.Count;
+                    complete = rest.EndOfMessage;
+                }
+
+                throw new MessageTooLargeException(destination.Length, total, complete);
+            }
 
             received += result.Count;
 
@@ -268,4 +285,14 @@ internal class UpstoxWSFeedV3(
 
         _sendLock.Dispose();
     }
+}
+
+internal sealed class MessageTooLargeException(int slotBytes, long messageBytes, bool complete)
+    : InvalidCastException(
+        $"[PLATFORM] - A feed message of {(complete ? "" : "at least ")}{messageBytes:N0} bytes does not fit the {slotBytes:N0}-byte slot. " +
+        $"Set Transport:MarketData:MaxPayloadBytes to at least {messageBytes:N0}, or raise MaxInstruments.")
+{
+    public int SlotBytes { get; } = slotBytes;
+    public long MessageBytes { get; } = messageBytes;
+    public bool Complete { get; } = complete;
 }

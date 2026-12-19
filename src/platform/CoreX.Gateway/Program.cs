@@ -23,7 +23,14 @@ internal class CoreXPlatfrom
         CoreXDi.RegisterServices(builder.Services, builder.Configuration);
 
         string directoryName = $"CoreX-{Guid.NewGuid():N}";
-        var config = new RegionConfig($"{directoryName}-MarketData", 32, 256 * 1024);
+        string brokerName = builder.Configuration["ActiveBroker"]
+            ?? throw new InvalidOperationException("[PLATFORM] - ActiveBroker is not configured.");
+
+        var transport = builder.Configuration.GetSection("Transport:MarketData").Get<MarketDataTransportOptions>() ?? new();
+        var broker    = builder.Configuration.GetSection($"Brokers:{brokerName}").Get<BrokerOptions>() ?? new();
+        var (config, sizing) = RegionSizing.ForMarketData($"{directoryName}-MarketData", transport, broker.OptionChains, UpstoxWSFeedV3.DefaultFeedMode);
+        Console.WriteLine(sizing);
+
         SharedMemory.ConfigureLockBudget(config);
 
         using var directory = new SharedMemory(directoryName, MemoryDirectory.Capacity);
@@ -48,8 +55,16 @@ internal class CoreXPlatfrom
         {
             // A host shutdown cancels the active HTTP request or timer wait.
         }
+        catch (MessageTooLargeException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            Environment.ExitCode = 2;
+        }
         finally
         {
+            Console.WriteLine(
+                $"[PLATFORM] - Largest feed message: {ring.LargestPayload:N0} of {config.MaxPayloadBytes:N0} bytes " +
+                $"({100.0 * ring.LargestPayload / config.MaxPayloadBytes:F0}% of a slot).");
             try
             {
                 await host.StopAsync();

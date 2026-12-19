@@ -54,4 +54,8 @@ internal static class TransportLayout
 	{
         internal const int PayloadLength = 0;
     }
+    internal static class Limits
+	{
+        internal const int MaxLockedBytes = 268435456;
+    }
 }

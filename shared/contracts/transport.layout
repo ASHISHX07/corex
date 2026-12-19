@@ -40,3 +40,6 @@ ReadSequence = 64
 
 [SlotHeaderOffsets]
 PayloadLength = 0
+
+[Limits]
+MaxLockedBytes = 268435456

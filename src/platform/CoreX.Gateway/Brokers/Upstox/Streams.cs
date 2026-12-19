@@ -107,7 +107,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
             try
             {
                 await UpstoxWsClient.ConnectAsync(cancellationToken);
-                await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.Mode.full, cancellationToken);
+                await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.DefaultFeedMode, cancellationToken);
 
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -241,7 +241,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
             if (subscribe.Count > 0)
                 await UpstoxWsClient.SubscribeAsync(
                     subscribe,
-                    UpstoxWSFeedV3.Mode.full,
+                    UpstoxWSFeedV3.DefaultFeedMode,
                     cancellationToken);
         }
     }

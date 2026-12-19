@@ -191,11 +191,9 @@ internal sealed unsafe partial class SharedMemory : MemoryManager<byte>
     }
 
     // Windows
-
     private static void ConfigureWindows(nuint bytes)
     {
         const uint overhead = 4 * 1024 * 1024;
-
         nint process = GetCurrentProcess();
 
         if (GetProcessWorkingSetSize(process, out nuint minimum, out nuint maximum) == 0)

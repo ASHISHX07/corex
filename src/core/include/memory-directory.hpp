@@ -77,7 +77,7 @@ namespace corex::transport
             _core{bind_state(layout::ControlHeaderOffsets::CoreState)},
             regions{read_regions()}
         {
-            constexpr std::size_t max_locked_bytes = 256ULL * 1024 * 1024;
+            constexpr std::size_t max_locked_bytes = layout::Limits::MaxLockedBytes;
 
             static_assert(directory_capacity <= max_locked_bytes);
 
@@ -143,8 +143,7 @@ namespace corex::transport
             return value;
         };
 
-        if (read(bytes.data() + H::Magic) != layout::Protocol::Magic ||
-            read(bytes.data() + H::Version) != layout::Protocol::Version)
+        if (read(bytes.data() + H::Magic) != layout::Protocol::Magic || read(bytes.data() + H::Version) != layout::Protocol::Version)
             throw std::runtime_error("[CORE] - Incompatible directory.");
 
         constexpr auto limit = (directory_capacity - C::HeaderSize) / C::EntrySize;
@@ -159,14 +158,9 @@ namespace corex::transport
 
         for (std::size_t i = 0; i < count; ++i)
         {
-            const auto* entry =
-                bytes.data() + C::HeaderSize + i * C::EntrySize;
-
-            const auto* name =
-                reinterpret_cast<const char*>(entry + E::Name);
-
-            const auto* end =
-                std::find(name, name + C::NameSize, '\0');
+            const auto* entry = bytes.data() + C::HeaderSize + i * C::EntrySize;
+            const auto* name = reinterpret_cast<const char*>(entry + E::Name);
+            const auto* end = std::find(name, name + C::NameSize, '\0');
 
             if (end == name || end == name + C::NameSize)
                 throw std::runtime_error("[CORE] - Empty or unterminated region name.");
@@ -184,8 +178,7 @@ namespace corex::transport
                     "0123456789-_") != std::string::npos)
                 throw std::runtime_error("[CORE] - Invalid region name.");
 
-            if (std::ranges::find(
-                    regions, region.name, &RegionConfig::name) != regions.end())
+            if (std::ranges::find(regions, region.name, &RegionConfig::name) != regions.end())
                 throw std::runtime_error("[CORE] - Duplicate region name.");
 
             if (!std::has_single_bit(region.slot_count) ||
@@ -193,21 +186,12 @@ namespace corex::transport
                 region.max_payload_bytes % layout::Protocol::CacheLineSize != 0)
                 throw std::runtime_error("[CORE] - Invalid slot configuration.");
 
-            constexpr std::uint64_t alignment =
-                layout::Region::AllocationAlignment;
+            constexpr std::uint64_t alignment = layout::Region::AllocationAlignment;
+            const std::uint64_t stride = std::uint64_t{region.max_payload_bytes} + RegionConfig::slot_header_size;
+            const auto size = RegionConfig::header_size + stride * region.slot_count;
+            const auto expected = (size + alignment - 1) / alignment * alignment;
 
-            const std::uint64_t stride =
-                std::uint64_t{region.max_payload_bytes} +
-                RegionConfig::slot_header_size;
-
-            const auto size =
-                RegionConfig::header_size + stride * region.slot_count;
-
-            const auto expected =
-                (size + alignment - 1) / alignment * alignment;
-
-            if (expected != region.capacity ||
-                expected > std::numeric_limits<int>::max())
+            if (expected != region.capacity || expected > std::numeric_limits<int>::max())
                 throw std::runtime_error("[CORE] - Invalid region capacity.");
 
             regions.push_back(std::move(region));
