@@ -156,22 +156,19 @@ internal class Upstox(
             Dictionary<string, DateOnly> expiryMap =
                 new(StringComparer.OrdinalIgnoreCase);
 
-            if (contracts.Contracts.Any(x => x.IsWeekly))
-            {
-                foreach (var (key, date) in weekly.Zip(
-                    expiryGroups.Select(x => x.Key)))
-                {
-                    expiryMap.Add(key, date);
-                }
-            }
+            var weeklyDates = expiryGroups
+                .Where(group => group.Any(contract => contract.IsWeekly))
+                .Select(group => group.Key);
 
-            foreach (var (key, date) in monthly.Zip(
-                expiryGroups
-                    .Where(x => x.Any(c => !c.IsWeekly))
-                    .Select(x => x.Key)))
-            {
+            var monthlyDates = expiryGroups
+                .Where(group => group.Any(contract => !contract.IsWeekly))
+                .Select(group => group.Key);
+
+            foreach (var (key, date) in weekly.Zip(weeklyDates))
                 expiryMap.Add(key, date);
-            }
+
+            foreach (var (key, date) in monthly.Zip(monthlyDates))
+                expiryMap.Add(key, date);
 
             var selectedExpiries = config.Expiry
                 .Select(x => expiryMap[x])

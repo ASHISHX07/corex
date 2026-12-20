@@ -17,6 +17,8 @@ add_custom_command(
 add_library(corex_core STATIC
     src/memory/shared-memory.cpp
     src/engine/engine.cpp
+    src/types/upstox-feed-parser.cpp
+    src/types/upstox-market-data.cpp
     "${LAYOUT_HEADER}"
     # src/math/statistics.cpp
 )

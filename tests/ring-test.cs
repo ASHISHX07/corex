@@ -29,7 +29,8 @@ string name = $"CoreX-Test-{Guid.NewGuid():N}";
 var config = new RegionConfig(
     name + "-Data",
     SlotCount: 4,
-    MaxPayloadBytes: 65536);
+    MaxPayloadBytes: 65536,
+    CoreX.Gateway.Transport.TransportLayout.RegionKind.UpstoxMarketDataV3);
 
 SharedMemory.ConfigureLockBudget(config);
 
