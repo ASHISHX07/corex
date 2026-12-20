@@ -1,14 +1,17 @@
 #include "corex/engine.hpp"
 #include "corex/latency-histogram.hpp"
+#include "memory-directory.hpp"
 #include "spsc-ring-buffer.hpp"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <immintrin.h>
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string>
 
 namespace corex
 {
@@ -16,6 +19,9 @@ namespace corex
 
     namespace
     {
+        // Messages taken from one region per pass, so a busy region cannot starve the others.
+        constexpr std::size_t kBatchPerChannel = 64;
+
         std::uint64_t monotonic_ns() noexcept
         {
             using namespace std::chrono;
@@ -23,25 +29,20 @@ namespace corex
                 duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
         }
 
-        void consume_market_data(SpscRingBuffer& buffer, const MemoryDirectory& directory)
+        // What a region's messages are handed to. Today it only counts; the Upstox decoder
+        // and market state take its place, with the same consume() shape.
+        class FeedMonitor final
         {
-            std::uint64_t messages = 0;
-            std::uint64_t bytes = 0;
-
-            std::uint32_t epoch = 0;
-            std::uint64_t epoch_changes = 0;
-            std::uint64_t clock_skew = 0;
-            LatencyHistogram transit;      // gateway receive -> core consume
-
-            auto handle = [&](std::span<const std::byte> payload, const SlotView& slot)
+        public:
+            void consume(std::span<const std::byte> payload, const SlotView& slot) noexcept
             {
-                ++messages;
-                bytes += payload.size();
+                ++_messages;
+                _bytes += payload.size();
 
-                if (slot.epoch() != epoch)
+                if (slot.epoch() != _epoch)
                 {
-                    epoch = slot.epoch();
-                    ++epoch_changes;
+                    _epoch = slot.epoch();
+                    ++_epoch_changes;
                 }
 
                 // Diagnostics only: the gateway writes 0 unless Transport:MarketData:StampReceiveTime
@@ -51,55 +52,105 @@ namespace corex
                     const auto delta = static_cast<std::int64_t>(monotonic_ns() - received);
 
                     if (delta >= 0)
-                        transit.record(static_cast<std::uint64_t>(delta));
+                        _transit.record(static_cast<std::uint64_t>(delta));
                     else
-                        ++clock_skew;       // the two processes disagree about the clock
+                        ++_clock_skew;      // the two processes disagree about the clock
                 }
-            };
-
-            for (;;)
-            {
-                if (buffer.try_consume(handle))
-                    continue;
-
-                if (!directory.gateway_ready())
-                    break;
-
-                _mm_pause();
             }
 
-            // Drain remaining published messages.
-            while (buffer.try_consume(handle)) {}
-
-            std::cout
-                << "[CORE] - " << messages << " messages, " << bytes << " bytes\n"
-                << "[CORE] - epochs seen " << epoch_changes << '\n';
-
-            if (transit.count() != 0 || clock_skew != 0)
+            void report(const std::string& name) const
+            {
                 std::cout
-                    << "[CORE] - receive->consume p50<=" << transit.percentile(.5) << "ns p99<=" << transit.percentile(.99)
-                    << "ns max " << transit.max() << "ns, clock-skewed frames " << clock_skew << '\n';
-        }
+                    << "[CORE] - " << name << ": " << _messages << " messages, " << _bytes << " bytes, "
+                    << "epochs seen " << _epoch_changes << '\n';
+
+                if (_transit.count() != 0 || _clock_skew != 0)
+                    std::cout
+                        << "[CORE] - " << name << ": receive->consume p50<=" << _transit.percentile(.5)
+                        << "ns p99<=" << _transit.percentile(.99) << "ns max " << _transit.max()
+                        << "ns, clock-skewed frames " << _clock_skew << '\n';
+            }
+
+        private:
+            std::uint64_t _messages {};
+            std::uint64_t _bytes {};
+            std::uint32_t _epoch {};
+            std::uint64_t _epoch_changes {};
+            std::uint64_t _clock_skew {};
+            LatencyHistogram _transit;      // gateway receive -> core consume
+        };
+
+        // One shared-memory region: its ring and whatever consumes its messages.
+        // Not movable (it owns the mapping), so channels live in a std::deque.
+        struct Channel
+        {
+            explicit Channel(const RegionConfig& region)
+                : config(region), shared(region.name, region.capacity), ring(shared, config)
+            {
+                if (config.kind != layout::RegionKind::UpstoxMarketDataV3)
+                    throw std::runtime_error("Region \"" + config.name + "\" has unsupported kind " + std::to_string(config.kind) + ".");
+            }
+
+            // Consumes up to `budget` messages. Returns true if it consumed any.
+            bool poll(std::size_t budget)
+            {
+                std::size_t taken = 0;
+
+                auto handle = [this](std::span<const std::byte> payload, const SlotView& slot)
+                {
+                    feed.consume(payload, slot);
+                };
+
+                while (taken < budget && ring.try_consume(handle))
+                    ++taken;
+
+                return taken != 0;
+            }
+
+            RegionConfig config;
+            SharedMemory shared;
+            SpscRingBuffer ring;
+            FeedMonitor feed;
+        };
     }
 
     void run_engine(const std::string& directory_name)
     {
-        MemoryDirectory directory{ directory_name };
+        MemoryDirectory directory { directory_name };
 
-        if (directory.regions.size() != 1)
-            throw std::runtime_error("Expected one market data ring.");
+        std::deque<Channel> channels;
 
-        const auto& config = directory.regions.front();
-
-        SharedMemory shared{ config.name, config.capacity };
-        SpscRingBuffer ring{ shared, config };
+        for (const auto& region : directory.regions)
+            channels.emplace_back(region);
 
         directory.mark_ready();
 
-        std::cout
-            << "[CORE] Attached to "
-            << config.name << std::endl;
+        for (const auto& channel : channels)
+            std::cout << "[CORE] Attached to " << channel.config.name
+                      << " (kind " << channel.config.kind
+                      << ", up to " << channel.config.max_instruments << " instruments)" << std::endl;
 
-        consume_market_data(ring, directory);
+        for (;;)
+        {
+            bool progressed = false;
+
+            for (auto& channel : channels)
+                progressed |= channel.poll(kBatchPerChannel);
+
+            if (progressed)
+                continue;
+
+            if (!directory.gateway_ready())
+                break;
+
+            _mm_pause();
+        }
+
+        // The gateway has stopped; take whatever it published last.
+        for (auto& channel : channels)
+            while (channel.poll(kBatchPerChannel)) {}
+
+        for (const auto& channel : channels)
+            channel.feed.report(channel.config.name);
     }
 }

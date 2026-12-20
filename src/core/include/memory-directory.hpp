@@ -29,6 +29,8 @@ namespace corex::transport
         std::uint32_t slot_count;
         std::uint32_t max_payload_bytes;
         std::uint32_t capacity;
+        std::uint32_t kind {};              // what the region carries (layout::RegionKind)
+        std::uint32_t max_instruments {};   // most instruments the gateway will subscribe at once
     };
 
     class MemoryDirectory final
@@ -169,7 +171,9 @@ namespace corex::transport
                 std::string(name, end),
                 read(entry + E::SlotCount),
                 read(entry + E::MaxPayloadBytes),
-                read(entry + E::Capacity)
+                read(entry + E::Capacity),
+                read(entry + E::Kind),
+                read(entry + E::MaxInstruments)
             };
 
             if (region.name.find_first_not_of(

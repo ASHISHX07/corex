@@ -147,7 +147,7 @@ internal static class RegionSizing
         if (Rough(payload, slots) > limit)
             throw TooBig(payload, slots, limit);
 
-        var region = new RegionConfig(name, slots, payload);
+        var region = new RegionConfig(name, slots, payload, RegionKind.UpstoxMarketDataV3, instruments);
         int capacity = region.Capacity;           // exact, page-aligned
 
         if (capacity > limit)

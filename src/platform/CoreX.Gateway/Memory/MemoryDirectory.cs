@@ -10,7 +10,9 @@ namespace CoreX.Gateway.Memory;
 internal sealed record RegionConfig(
     string Name,
     int SlotCount,
-    int MaxPayloadBytes
+    int MaxPayloadBytes,
+    int Kind = 0,
+    int MaxInstruments = 0
 )
 {
     public const int HeaderSize = Region.HeaderSize;
@@ -71,8 +73,10 @@ internal static class MemoryDirectory
                     throw new ArgumentException("[PLATFORM] - Invalid region name.");
             }
 
-            int capacity = region.Capacity;
+            if (region.Kind <= 0)
+                throw new ArgumentException($"[PLATFORM] - Region \"{name}\" has no kind.");
 
+            int capacity = region.Capacity;
             int offset = Control.HeaderSize + i * Control.EntrySize;
 
             Span<byte> entry = bytes.Slice(offset, Control.EntrySize);
@@ -84,6 +88,8 @@ internal static class MemoryDirectory
             WriteUInt32LittleEndian(entry[E.SlotCount..], (uint)region.SlotCount);
             WriteUInt32LittleEndian(entry[E.MaxPayloadBytes..], (uint)region.MaxPayloadBytes);
             WriteUInt32LittleEndian(entry[E.Capacity..], (uint)capacity);
+            WriteUInt32LittleEndian(entry[E.Kind..], (uint)region.Kind);
+            WriteUInt32LittleEndian(entry[E.MaxInstruments..], (uint)region.MaxInstruments);
         }
 
         WriteUInt32LittleEndian(bytes[H.Magic..], Protocol.Magic);
