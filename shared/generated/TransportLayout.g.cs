@@ -6,14 +6,14 @@ internal static class TransportLayout
     internal static class Protocol
 	{
         internal const int Magic = 1163022147;
-        internal const int Version = 2;
+        internal const int Version = 4;
         internal const int CacheLineSize = 64;
     }
     internal static class Control
 	{
         internal const int Capacity = 4096;
         internal const int HeaderSize = 192;
-        internal const int EntrySize = 80;
+        internal const int EntrySize = 96;
         internal const int NameSize = 64;
     }
     internal static class ProcessState
@@ -38,6 +38,8 @@ internal static class TransportLayout
         internal const int SlotCount = 64;
         internal const int MaxPayloadBytes = 68;
         internal const int Capacity = 72;
+        internal const int Kind = 76;
+        internal const int MaxInstruments = 80;
     }
     internal static class Region
 	{
@@ -53,9 +55,15 @@ internal static class TransportLayout
     internal static class SlotHeaderOffsets
 	{
         internal const int PayloadLength = 0;
+        internal const int Epoch = 4;
+        internal const int ReceiveTimestamp = 8;
     }
     internal static class Limits
 	{
         internal const int MaxLockedBytes = 268435456;
+    }
+    internal static class RegionKind
+	{
+        internal const int UpstoxMarketDataV3 = 1;
     }
 }

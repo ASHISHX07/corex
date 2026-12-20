@@ -1,12 +1,12 @@
 [Protocol]
 Magic = 0x45524F43
-Version = 2
+Version = 4
 CacheLineSize = 64
 
 [Control]
 Capacity = 4096
 HeaderSize = 192
-EntrySize = 80
+EntrySize = 96
 NameSize = 64
 
 [ProcessState]
@@ -28,6 +28,8 @@ Name = 0
 SlotCount = 64
 MaxPayloadBytes = 68
 Capacity = 72
+Kind = 76
+MaxInstruments = 80
 
 [Region]
 HeaderSize = 256
@@ -40,6 +42,11 @@ ReadSequence = 64
 
 [SlotHeaderOffsets]
 PayloadLength = 0
+Epoch = 4
+ReceiveTimestamp = 8
 
 [Limits]
 MaxLockedBytes = 268435456
+
+[RegionKind]
+UpstoxMarketDataV3 = 1

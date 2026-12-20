@@ -6,14 +6,14 @@ namespace corex::transport::layout
     namespace Protocol
 	{
         inline constexpr int Magic = { 1163022147 };
-        inline constexpr int Version = { 2 };
+        inline constexpr int Version = { 4 };
         inline constexpr int CacheLineSize = { 64 };
     }
     namespace Control
 	{
         inline constexpr int Capacity = { 4096 };
         inline constexpr int HeaderSize = { 192 };
-        inline constexpr int EntrySize = { 80 };
+        inline constexpr int EntrySize = { 96 };
         inline constexpr int NameSize = { 64 };
     }
     namespace ProcessState
@@ -38,6 +38,8 @@ namespace corex::transport::layout
         inline constexpr int SlotCount = { 64 };
         inline constexpr int MaxPayloadBytes = { 68 };
         inline constexpr int Capacity = { 72 };
+        inline constexpr int Kind = { 76 };
+        inline constexpr int MaxInstruments = { 80 };
     }
     namespace Region
 	{
@@ -53,9 +55,15 @@ namespace corex::transport::layout
     namespace SlotHeaderOffsets
 	{
         inline constexpr int PayloadLength = { 0 };
+        inline constexpr int Epoch = { 4 };
+        inline constexpr int ReceiveTimestamp = { 8 };
     }
     namespace Limits
 	{
         inline constexpr int MaxLockedBytes = { 268435456 };
+    }
+    namespace RegionKind
+	{
+        inline constexpr int UpstoxMarketDataV3 = { 1 };
     }
 }

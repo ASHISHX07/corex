@@ -107,6 +107,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
             try
             {
                 await UpstoxWsClient.ConnectAsync(cancellationToken);
+                buffer.NewEpoch();
                 await UpstoxWsClient.SubscribeAsync(instruments, UpstoxWSFeedV3.DefaultFeedMode, cancellationToken);
 
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

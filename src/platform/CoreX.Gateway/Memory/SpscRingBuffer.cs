@@ -1,5 +1,4 @@
 using static CoreX.Gateway.Transport.TransportLayout;
-using System.Diagnostics;
 
 namespace CoreX.Gateway.Memory;
 
@@ -13,10 +12,13 @@ internal sealed class SpscRingBuffer
     private ulong _writeSequence;
     private int _reservedOffset = -1;
     private int _largestPayload;
+    private uint _epoch;
+    private readonly bool _stampReceiveTime;
+
     /// <summary>Largest message published so far, in bytes. Safe to read from any thread.</summary>
     public int LargestPayload => Volatile.Read(ref _largestPayload);
 
-    public SpscRingBuffer(SharedMemory shared, RegionConfig config)
+    public SpscRingBuffer(SharedMemory shared, RegionConfig config, bool stampReceiveTime = false)
     {
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !BitConverter.IsLittleEndian)
         {
@@ -26,6 +28,7 @@ internal sealed class SpscRingBuffer
         if (shared.Size != config.Capacity)
             throw new ArgumentException("[PLATFORM] - Invalid ring capacity.", nameof(shared));
 
+        _stampReceiveTime = stampReceiveTime;
         _memory = shared.Memory;
         _slotCount = (ulong)config.SlotCount;
         _maxPayloadBytes = config.MaxPayloadBytes;
@@ -35,6 +38,11 @@ internal sealed class SpscRingBuffer
         _writeSequence = Volatile.Read(ref Sequence(RingHeaderOffsets.WriteSequence));
     }
 
+    /// <summary>
+    /// Marks the start of a new feed connection. Every message published afterwards
+    /// carries the new epoch, so the core can tell where a connection's data begins.
+    /// </summary>
+    public void NewEpoch() => _epoch = unchecked(_epoch + 1);
     public bool TryReserve(out Memory<byte> payload)
     {
         if (_reservedOffset >= 0)
@@ -109,9 +117,11 @@ internal sealed class SpscRingBuffer
         if (length > _largestPayload)
             Volatile.Write(ref _largestPayload, length);
 
-        int offset = _reservedOffset + SlotHeaderOffsets.PayloadLength;
+        Span<byte> slot = _memory.Span[_reservedOffset..];
 
-        BinaryPrimitives.WriteInt32LittleEndian(_memory.Span[offset..], length);
+        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotHeaderOffsets.PayloadLength..], length);
+        BinaryPrimitives.WriteUInt32LittleEndian(slot[SlotHeaderOffsets.Epoch..], _epoch);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotHeaderOffsets.ReceiveTimestamp..], _stampReceiveTime ? MonotonicNanoseconds() : 0);
 
         // Publish only after the payload and length are complete.
         _writeSequence = unchecked(_writeSequence + 1);
@@ -121,6 +131,11 @@ internal sealed class SpscRingBuffer
     }
 
     public void CancelReservation() => _reservedOffset = -1;
+    
+    // Nanoseconds on the machine's monotonic clock (QueryPerformanceCounter on Windows,
+    // CLOCK_MONOTONIC on Linux), the same clock std::chrono::steady_clock reads in the core.
+    private static long MonotonicNanoseconds() =>
+        (long)((UInt128)(ulong)Stopwatch.GetTimestamp() * 1_000_000_000UL / (ulong)Stopwatch.Frequency);
 
     private ref ulong Sequence(int offset) =>
         ref MemoryMarshal.AsRef<ulong>(_memory.Span[offset..]);

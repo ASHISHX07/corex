@@ -36,7 +36,7 @@ internal class CoreXPlatfrom
         using var directory = new SharedMemory(directoryName, MemoryDirectory.Capacity);
         using var shared = new SharedMemory(config.Name, config.Capacity);
 
-        var ring = new SpscRingBuffer(shared, config);
+        var ring = new SpscRingBuffer(shared, config, transport.StampReceiveTime);
         builder.Services.AddSingleton(ring);
 
         using IHost host = builder.Build();
@@ -63,7 +63,7 @@ internal class CoreXPlatfrom
         finally
         {
             Console.WriteLine(
-                $"[PLATFORM] - Largest feed message: {ring.LargestPayload:N0} of {config.MaxPayloadBytes:N0} bytes " +
+                $"[PLATFORM] - Largest feed message: {ring.LargestPayload:N0} of {config.MaxPayloadBytes:N0} bytes\n" +
                 $"({100.0 * ring.LargestPayload / config.MaxPayloadBytes:F0}% of a slot).");
             try
             {

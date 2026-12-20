@@ -7,6 +7,10 @@ namespace CoreX.Gateway.Memory;
 /// </summary>
 internal sealed record MarketDataTransportOptions
 {
+    /// <summary>Stamp each message with the gateway's receive time so the core can measure the hop.
+    /// Diagnostic only; costs one clock read per message.</summary>
+    public bool StampReceiveTime { get; set; }
+
     /// <summary>Most instruments subscribed at once. 0 = derive from the broker's OptionChains.</summary>
     public int MaxInstruments { get; set; }
 
