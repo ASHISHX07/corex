@@ -43,7 +43,8 @@ protobuf_generate(
 target_compile_features(corex_core PUBLIC cxx_std_23)
 
 add_executable(corex
-    src/main.cpp    
+    src/main.cpp
+    src/strategies/console-market-data-consumer.cpp
 )
 
 target_link_libraries(corex PRIVATE

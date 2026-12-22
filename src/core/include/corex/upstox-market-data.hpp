@@ -1,7 +1,5 @@
 #pragma once
 
-#include "corex/upstox-feed.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +10,12 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace com::upstox::marketdatafeederv3udapi::rpc::proto
+{
+    class FeedResponse;
+    class MarketInfo;
+}
 
 namespace corex::upstox
 {
@@ -124,7 +128,7 @@ namespace corex::upstox
 
         // Feed side: the engine calls these. Everything is read inside the call;
         // nothing keeps a reference to `response`.
-        void apply(const pb::FeedResponse& response);
+        void apply(const ::com::upstox::marketdatafeederv3udapi::rpc::proto::FeedResponse& response);
         void mark_desynced() noexcept;
 
         // A new connection began: everything held belongs to a dead one. Ids stay valid;
@@ -183,8 +187,8 @@ namespace corex::upstox
         template<class T>
         using KeyMap = std::unordered_map<std::string, T, KeyHash, std::equal_to<>>;
 
-        void apply_market_info(const pb::MarketInfo& info);
-        void apply_feeds(const pb::FeedResponse& response, bool snapshot);
+        void apply_market_info(const ::com::upstox::marketdatafeederv3udapi::rpc::proto::MarketInfo& info);
+        void apply_feeds(const ::com::upstox::marketdatafeederv3udapi::rpc::proto::FeedResponse& response, bool snapshot);
         InstrumentId intern(const std::string& key, bool from_live);
 
         FeedPhase _phase { FeedPhase::AwaitingSnapshot };

@@ -1,3 +1,4 @@
+#include "corex/console-market-data-consumer.hpp"
 #include "corex/engine.hpp"
 
 #include <csignal>
@@ -5,6 +6,8 @@
 #include <exception>
 #include <thread>
 #include <iostream>
+#include <array>
+#include <chrono>
 
 #if defined(_WIN32)
     #include <windows.h>
@@ -60,7 +63,10 @@ int main(int argc, char** argv)
     try
     {
         std::thread(watch_gateway).detach();
-        corex::run_engine(argv[1]);
+        corex::upstox::ConsoleMarketDataConsumer console {std::chrono::milliseconds { 1000 }, 8};
+        std::array<corex::upstox::IMarketDataConsumer*, 1> consumers { &console };
+        corex::run_engine(argv[1], consumers);
+
         return 0;
     }
     catch (const std::exception& error)

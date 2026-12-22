@@ -1,4 +1,5 @@
 #include "corex/upstox-market-data.hpp"
+#include "corex/upstox-feed.hpp"
 
 #include <algorithm>
 
