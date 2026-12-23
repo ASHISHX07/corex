@@ -28,7 +28,7 @@ internal class CoreXPlatfrom
 
         var transport = builder.Configuration.GetSection("Transport:MarketData").Get<MarketDataTransportOptions>() ?? new();
         var broker    = builder.Configuration.GetSection($"Brokers:{brokerName}").Get<BrokerOptions>() ?? new();
-        var (config, sizing) = RegionSizing.ForMarketData($"{directoryName}-MarketData", transport, broker.OptionChains, UpstoxWSFeedV3.DefaultFeedMode);
+        var (config, sizing) = RegionSizing.ForMarketData($"{directoryName}-MarketData", broker.OptionChains, UpstoxWSFeedV3.DefaultFeedMode);
         Console.WriteLine(sizing);
 
         SharedMemory.ConfigureLockBudget(config);

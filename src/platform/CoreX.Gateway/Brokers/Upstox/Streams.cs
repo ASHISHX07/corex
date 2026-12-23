@@ -27,7 +27,9 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         return quote;
     }
 
-    public async Task QuoteStreamAsync(string[] instruments, CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<UpstoxMarketQuoteResponse> QuoteStreamAsync(
+        string[] instruments,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (instruments.Length is < 1 or > 500)
             throw new ArgumentException("Upstox quotes require between 1 and 500 instruments per request.", nameof(instruments));
@@ -44,10 +46,17 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(brokerConfig.ApiPollIntervalMs));
         do
         {
-            using var response = await httpClient.GetAsync(uriBuilder.Uri, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            UpstoxMarketQuoteResponse quotes;
 
-            var quote = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxMarketQuoteResponse, cancellationToken);
+            using (var response = await httpClient.GetAsync(uriBuilder.Uri, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+
+                quotes = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxMarketQuoteResponse, cancellationToken)
+                    ?? throw new JsonException("[PLATFORM] - Failed to deserialize Upstox market quote.");
+            }
+
+            yield return quotes;
         }
         while (await timer.WaitForNextTickAsync(cancellationToken));
     }
@@ -88,7 +97,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
     public async Task OptionChainPollStream(CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException();
+        throw new NotImplementedException("[PLATFORM] - Option-chain polling is not implemented.");
     }
 
     public async Task OptionChainWsStream(

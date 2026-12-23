@@ -44,7 +44,7 @@ namespace corex::upstox
         }
 
         if (_arena.SpaceAllocated() > _block_size)
-            ++_oversized;
+            ++_arena_growth_frames;
 
         ++_decoded;
         return response;

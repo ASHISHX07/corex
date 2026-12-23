@@ -13,9 +13,8 @@ namespace corex::upstox
 {
     namespace pb = com::upstox::marketdatafeederv3udapi::rpc::proto;
 
-    // Decodes one WebSocket message into a FeedResponse that lives in a pre-allocated arena.
-    // The arena block is allocated and touched once in the constructor;
-    // each parse() resets it, so steady-state decoding performs no heap allocation.
+    // Decodes one WebSocket message into a FeedResponse.
+    // Each parse() resets the arena; Protobuf may allocate extra blocks.
     class FeedParser final
     {
     public:
@@ -31,9 +30,11 @@ namespace corex::upstox
         [[nodiscard]] std::uint64_t decoded() const noexcept { return _decoded; }
         [[nodiscard]] std::uint64_t invalid() const noexcept { return _invalid; }
 
-        // Frames that did not fit the arena block (each one cost real heap allocations).
-        // If this is non-zero, construct the parser with a bigger arena.
-        [[nodiscard]] std::uint64_t oversized() const noexcept { return _oversized; }
+        // Frames where total arena allocation exceeded the initial block.
+        [[nodiscard]] std::uint64_t arena_growth_frames() const noexcept
+        {
+            return _arena_growth_frames;
+        }
 
     private:
         std::size_t _block_size;
@@ -42,6 +43,6 @@ namespace corex::upstox
 
         std::uint64_t _decoded {};
         std::uint64_t _invalid {};
-        std::uint64_t _oversized {};
+        std::uint64_t _arena_growth_frames {};
     };
 }

@@ -3,28 +3,13 @@ using static CoreX.Gateway.Transport.TransportLayout;
 namespace CoreX.Gateway.Memory;
 
 /// <summary>
-/// "Transport:MarketData" in appsettings.json. Zero means "derive it".
+/// Non-sizing market-data transport options.
 /// </summary>
 internal sealed record MarketDataTransportOptions
 {
     /// <summary>Stamp each message with the gateway's receive time so the core can measure the hop.
     /// Diagnostic only; costs one clock read per message.</summary>
     public bool StampReceiveTime { get; set; }
-
-    /// <summary>Most instruments subscribed at once. 0 = derive from the broker's OptionChains.</summary>
-    public int MaxInstruments { get; set; }
-
-    /// <summary>Slots in the ring. Power of two.</summary>
-    public int SlotCount { get; set; } = 32;
-
-    /// <summary>Bytes per slot payload. 0 = MaxInstruments x bytes-per-instrument x headroom.</summary>
-    public int MaxPayloadBytes { get; set; }
-
-    /// <summary>
-    /// Ceiling for this region's (page-locked) shared memory. The core refuses a total above
-    /// Limits.MaxLockedBytes (see transport.layout), so this cannot exceed that minus the directory.
-    /// </summary>   
-    public long MaxRingBytes { get; set; } = 64L * 1024 * 1024;
 }
 
 /// <summary>
@@ -32,7 +17,7 @@ internal sealed record MarketDataTransportOptions
 /// </summary>
 internal static class RegionSizing
 {
-    private const string Key = "Transport:MarketData";
+
 
     // One WebSocket message must fit in one slot, and the largest message is the
     // snapshot that carries every subscribed instrument.
@@ -40,6 +25,8 @@ internal static class RegionSizing
     private const int MinPayloadBytes = 4 * 1024;
     private const int MinSlots = 4;
     private const int MaxSlots = 1024;
+    private const int RingSlotCount = 32;
+    private const long RingBudgetBytes = 64L * 1024 * 1024;
 
     /// <summary>
     /// Upper bound of wire bytes one instrument adds to a feed frame (key included).
@@ -78,70 +65,42 @@ internal static class RegionSizing
 
     public static (RegionConfig Region, string Summary) ForMarketData(
         string name,
-        MarketDataTransportOptions options,
         IReadOnlyDictionary<string, BrokerOptions.OptionConfig> chains,
         UpstoxWSFeedV3.Mode mode)
     {
-        int slots = options.SlotCount;
+        int slots = RingSlotCount;
 
         if (!BitOperations.IsPow2(slots) || slots is < MinSlots or > MaxSlots)
             throw new InvalidOperationException(
-                $"[PLATFORM] - {Key}:SlotCount must be a power of two between {MinSlots} and {MaxSlots}, got {slots}.");
+                $"[PLATFORM] - Internal market-data slot policy must be a power of two between {MinSlots} and {MaxSlots}, got {slots}.");
 
         // Same constant the core enforces, so we can never publish a region it would reject.
-        long limit = options.MaxRingBytes;
+        long limit = RingBudgetBytes;
         long ceiling = Limits.MaxLockedBytes - Control.Capacity;
 
         if (limit <= 0 || limit > ceiling)
             throw new InvalidOperationException(
-                $"[PLATFORM] - {Key}:MaxRingBytes must be between 1 and {ceiling:N0} " +
+                $"[PLATFORM] - Internal market-data ring budget must be between 1 and {ceiling:N0} " +
                 $"(the {Limits.MaxLockedBytes:N0}-byte lock budget minus the directory), got {limit:N0}.");
 
         // ---- instruments ----
-        int instruments;
-        string instrumentSource;
+        int instruments = InstrumentBound(chains);
 
-        if (options.MaxInstruments > 0)
-        {
-            instruments = options.MaxInstruments;
-            instrumentSource = "configured";
-        }
-        else
-        {
-            instruments = InstrumentBound(chains);
-            instrumentSource = "derived from OptionChains";
-        }
+        if (instruments <= 0)
+            throw new InvalidOperationException("[PLATFORM] - Cannot size the market data region: no instruments in OptionChains.");
+
+        const string instrumentSource = "derived from OptionChains";
 
         // ---- payload per slot ----
         int bytesPerInstrument = BytesPerInstrument(mode);
-        int payload;
-        string payloadSource;
+        double wanted = Math.Ceiling(instruments * (double)bytesPerInstrument * PayloadHeadroom);
 
-        if (options.MaxPayloadBytes > 0)
-        {
-            if (options.MaxPayloadBytes < MinPayloadBytes)
-                throw new InvalidOperationException(
-                    $"[PLATFORM] - {Key}:MaxPayloadBytes must be at least {MinPayloadBytes}, got {options.MaxPayloadBytes}.");
+        if (wanted > int.MaxValue / 2)
+            throw new InvalidOperationException(
+                $"[PLATFORM] - {instruments:N0} instruments need a {wanted:N0}-byte slot, which is too large.");
 
-            payload = RoundUpToCacheLine(options.MaxPayloadBytes);
-            payloadSource = "configured";
-        }
-        else
-        {
-            if (instruments <= 0)
-                throw new InvalidOperationException(
-                    $"[PLATFORM] - Cannot size the market data region: no instruments in OptionChains. " +
-                    $"Set {Key}:MaxInstruments or {Key}:MaxPayloadBytes.");
-
-            double wanted = Math.Ceiling(instruments * (double)bytesPerInstrument * PayloadHeadroom);
-
-            if (wanted > int.MaxValue / 2)
-                throw new InvalidOperationException(
-                    $"[PLATFORM] - {instruments:N0} instruments need a {wanted:N0}-byte slot, which is too large.");
-
-            payload = RoundUpToCacheLine(Math.Max((int)wanted, MinPayloadBytes));
-            payloadSource = $"{instruments:N0} x {bytesPerInstrument} B x {PayloadHeadroom}";
-        }
+        int payload = RoundUpToCacheLine(Math.Max((int)wanted, MinPayloadBytes));
+        string payloadSource = $"{instruments:N0} x {bytesPerInstrument} B x {PayloadHeadroom}";
 
         // ---- does it fit the ceiling? ----
         if (Rough(payload, slots) > limit)
@@ -178,11 +137,11 @@ internal static class RegionSizing
             fit >>= 1;
 
         string hint = Rough(payload, fit) <= limit
-            ? $"SlotCount {fit} would fit ({Mib(Rough(payload, fit))})"
-            : "even the minimum slot count does not fit; raise MaxRingBytes or lower MaxInstruments/MaxPayloadBytes";
+            ? $"Using {fit} slots would fit ({Mib(Rough(payload, fit))})"
+            : "even the minimum slot count does not fit; reduce the subscription set or feed mode, or raise the internal region budget";
 
         return new InvalidOperationException(
-            $"[PLATFORM] - {Key} needs {Mib(Rough(payload, slots))} ({slots} slots x {payload:N0} B) " +
-            $"but MaxRingBytes is {Mib(limit)}: {hint}.");
+            $"[PLATFORM] - Market-data region needs {Mib(Rough(payload, slots))} ({slots} slots x {payload:N0} B) " +
+            $"but the internal ring budget is {Mib(limit)}: {hint}.");
     }
 }

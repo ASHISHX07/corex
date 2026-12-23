@@ -117,7 +117,7 @@ namespace corex
                     << "[CORE] - " << name << ": " << _messages << " messages, " << _bytes << " bytes, "
                     << "epochs seen " << _epoch_changes << '\n'
                     << "[CORE] - " << name << ": decoded " << _parser.decoded() << ", invalid " << _parser.invalid()
-                    << ", oversized " << _parser.oversized() << '\n';
+                    << ", arena growth frames " << _parser.arena_growth_frames() << '\n';
 
                 if (_transit.count() != 0 || _clock_skew != 0)
                     std::cout

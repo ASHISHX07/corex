@@ -290,7 +290,7 @@ internal class UpstoxWSFeedV3(
 internal sealed class MessageTooLargeException(int slotBytes, long messageBytes, bool complete)
     : InvalidCastException(
         $"[PLATFORM] - A feed message of {(complete ? "" : "at least ")}{messageBytes:N0} bytes does not fit the {slotBytes:N0}-byte slot. " +
-        $"Set Transport:MarketData:MaxPayloadBytes to at least {messageBytes:N0}, or raise MaxInstruments.")
+        $"Review the subscription set, feed mode, or internal sizing policy, then restart.")
 {
     public int SlotBytes { get; } = slotBytes;
     public long MessageBytes { get; } = messageBytes;
