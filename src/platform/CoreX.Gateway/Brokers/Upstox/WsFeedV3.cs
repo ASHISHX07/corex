@@ -203,7 +203,7 @@ internal class UpstoxWSFeedV3(
                 endOfMessage: true,
                 cancellationToken);
 
-            logger.LogInformation(
+            logger.LogDebug(
                 "[PLATFORM] - {Method} request sent for {Count} instrument(S), Mode: {Mode}, Update #{Update}",
                 method,
                 instruments.Count,

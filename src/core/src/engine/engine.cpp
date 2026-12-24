@@ -114,14 +114,13 @@ namespace corex
             void report(const std::string& name) const
             {
                 std::cout
-                    << "[CORE] - " << name << ": " << _messages << " messages, " << _bytes << " bytes, "
-                    << "epochs seen " << _epoch_changes << '\n'
-                    << "[CORE] - " << name << ": decoded " << _parser.decoded() << ", invalid " << _parser.invalid()
-                    << ", arena growth frames " << _parser.arena_growth_frames() << '\n';
+                    << "[CORE] - " << name << ":\n\t" << _messages << " messages, "
+                    << "epochs seen " << _epoch_changes << "\n\t"
+                    << "[CORE] - " << name << ": decoded " << _parser.decoded() << ", invalid " << _parser.invalid() << '\n';
 
                 if (_transit.count() != 0 || _clock_skew != 0)
                     std::cout
-                        << "[CORE] - " << name << ": receive->consume p50<=" << _transit.percentile(.5)
+                        << "[CORE] - " << name << ": receive -> consume p50<=" << _transit.percentile(.5)
                         << "ns p99<=" << _transit.percentile(.99) << "ns max " << _transit.max()
                         << "ns, clock-skewed frames " << _clock_skew << '\n';
             }

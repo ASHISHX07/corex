@@ -63,7 +63,7 @@ internal class CoreXPlatfrom
         finally
         {
             Console.WriteLine(
-                $"[PLATFORM] - Largest feed message: {ring.LargestPayload:N0} of {config.MaxPayloadBytes:N0} bytes\n" +
+                $"[PLATFORM] - Largest feed message: {ring.LargestPayload:N0} / {config.MaxPayloadBytes:N0} bytes\n" +
                 $"({100.0 * ring.LargestPayload / config.MaxPayloadBytes:F0}% of a slot).");
             try
             {

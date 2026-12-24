@@ -1,16 +1,35 @@
 #include "corex/upstox-feed.hpp"
 
 #include <limits>
+#include <memory_resource>
 
 namespace corex::upstox
 {
     namespace 
     {
+        std::pmr::unsynchronized_pool_resource& arena_block_pool()
+        {
+            static thread_local std::pmr::unsynchronized_pool_resource pool;
+            return pool;
+        }
+
+        void* allocate_arena_block(std::size_t size)
+        {
+            return arena_block_pool().allocate(size, alignof(std::max_align_t));
+        }
+
+        void deallocate_arena_block(void* block, std::size_t size)
+        {
+            arena_block_pool().deallocate(block, size, alignof(std::max_align_t));
+        }
+
         google::protobuf::ArenaOptions make_options(std::byte* block, std::size_t size)
         {
             google::protobuf::ArenaOptions options;
             options.initial_block = reinterpret_cast<char*>(block);
             options.initial_block_size = size;
+            options.block_alloc = &allocate_arena_block;
+            options.block_dealloc = &deallocate_arena_block;
             return options;
         }
     }

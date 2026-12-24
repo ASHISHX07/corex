@@ -111,7 +111,7 @@ internal class Upstox(
                     Query = $"instrument_key={Uri.EscapeDataString(index)}"
                 };
 
-                logger.LogInformation("[PLATFORM] - Getting upstox option contracts for {InstrumentKey}", index);
+                logger.LogDebug("[PLATFORM] - Getting upstox option contracts for {InstrumentKey}", index);
 
                 using var response = await _httpclient.GetAsync(uriBuilder.Uri, cancellationToken);
                 response.EnsureSuccessStatusCode();
@@ -121,7 +121,7 @@ internal class Upstox(
 
                 await JsonHandler.WriteJsonAsync(path, instruments, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
 
-                logger.LogInformation(
+                logger.LogDebug(
                     "[PLATFORM] - Retrieved {Count} option contracts for {InstrumentKey}",
                     instruments.Contracts.Count,
                     index
@@ -188,7 +188,7 @@ internal class Upstox(
 
             optionWindows.Add(underlying, windows);
 
-            logger.LogInformation("[PLATFORM] - {Underlying}: {Count} expiry window(s)", underlying, windows.Count);
+            logger.LogDebug("[PLATFORM] - {Underlying}: {Count} expiry window(s)", underlying, windows.Count);
         }
 
         return optionWindows;

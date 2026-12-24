@@ -4,7 +4,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <string_view>
 
 namespace corex::upstox
 {
@@ -18,9 +17,6 @@ namespace corex::upstox
         void on_market_data(const MarketDataEvent& event) override;
 
     private:
-        static void print_instrument(
-            std::string_view key,
-            const InstrumentState& state);
 
         std::chrono::milliseconds _interval;
         std::size_t _sample_limit;

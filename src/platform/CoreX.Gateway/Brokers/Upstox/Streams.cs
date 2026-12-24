@@ -152,8 +152,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            logger.LogInformation("[PLATFORM] - Reconnecting Upstox feed...");
-
+            logger.LogWarning("[PLATFORM] - Reconnecting Upstox feed...");
             await Task.Delay(TimeSpan.FromSeconds(2),cancellationToken);
         }
     }
