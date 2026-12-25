@@ -41,7 +41,9 @@
   <ItemGroup>
     <Content Include="..\..\..\config\appsettings.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../../../shared/generated/TransportLayout.g.cs"
-        Link="Shared/generated/TransportLayout.g.cs" />
+      Link="Shared/generated/TransportLayout.g.cs" />
+    <Compile Include="../../../shared/generated/OrderLayout.g.cs"
+      Link="Shared/generated/OrderLayout.g.cs" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -60,8 +62,8 @@
 
   <Target Name="GenerateTransportLayout"
       BeforeTargets="CoreCompile"
-      Inputs="../../../scripts/mapping.py;../../../shared/contracts/transport.layout"
-      Outputs="../../../shared/generated/TransportLayout.g.cs">
+      Inputs="../../../scripts/mapping.py;../../../shared/contracts/transport.layout;../../../shared/contracts/order.layout"
+      Outputs="../../../shared/generated/TransportLayout.g.cs;../../../shared/generated/OrderLayout.g.cs">
 
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../../.."
       Command="&quot;$(PythonExecutable)&quot; scripts/mapping.py cs" />

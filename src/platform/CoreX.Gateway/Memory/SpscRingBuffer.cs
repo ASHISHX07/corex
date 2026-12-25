@@ -2,6 +2,18 @@ using static CoreX.Gateway.Transport.TransportLayout;
 
 namespace CoreX.Gateway.Memory;
 
+/// <summary>
+/// Read-only snapshot of a slot header, taken when the slot is consumed.
+/// </summary>
+internal readonly record struct RingSlot(uint Epoch, long ReceiveTimestampNsec);
+
+/// <summary>
+/// One end of an SPSC ring: the producer side (TryReserve / Publish / ReserveAsync)
+/// and the consumer side (TryConsume) share this one class and one validated
+/// geometry. Each region is used in exactly one direction: the gateway writes
+/// market data and order events, and reads order commands. Attaching never
+/// resets either shared counter.
+/// </summary>
 internal sealed class SpscRingBuffer
 {
     private readonly Memory<byte> _memory;
@@ -10,6 +22,7 @@ internal sealed class SpscRingBuffer
     private readonly int _maxPayloadBytes;
 
     private ulong _writeSequence;
+    private ulong _readSequence;
     private int _reservedOffset = -1;
     private int _largestPayload;
     private uint _epoch;
@@ -36,6 +49,7 @@ internal sealed class SpscRingBuffer
 
         // Attaching must never reset either shared counter.
         _writeSequence = Volatile.Read(ref Sequence(RingHeaderOffsets.WriteSequence));
+        _readSequence = Volatile.Read(ref Sequence(RingHeaderOffsets.ReadSequence));
     }
 
     /// <summary>
@@ -43,6 +57,7 @@ internal sealed class SpscRingBuffer
     /// carries the new epoch, so the core can tell where a connection's data begins.
     /// </summary>
     public void NewEpoch() => _epoch = unchecked(_epoch + 1);
+
     public bool TryReserve(out Memory<byte> payload)
     {
         if (_reservedOffset >= 0)
@@ -131,11 +146,55 @@ internal sealed class SpscRingBuffer
     }
 
     public void CancelReservation() => _reservedOffset = -1;
-    
+
     // Nanoseconds on the machine's monotonic clock (QueryPerformanceCounter on Windows,
     // CLOCK_MONOTONIC on Linux), the same clock std::chrono::steady_clock reads in the core.
     private static long MonotonicNanoseconds() =>
         (long)((UInt128)(ulong)Stopwatch.GetTimestamp() * 1_000_000_000UL / (ulong)Stopwatch.Frequency);
+
+    // ---------- consumer side ----------
+
+    /// <summary>
+    /// Consumes one published slot. The payload passed to <paramref name="handler"/>
+    /// is borrowed: it is valid only for the duration of the callback, and the
+    /// callback must not retain it. Returns false when nothing new was published.
+    /// </summary>
+    public bool TryConsume(ReadOnlySpanAction<byte, RingSlot> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+
+        ulong published = Volatile.Read(ref Sequence(RingHeaderOffsets.WriteSequence));
+        ulong available = unchecked(published - _readSequence);
+
+        if (available == 0)
+            return false;
+
+        if (available > _slotCount)
+            throw new InvalidOperationException("[PLATFORM] - Invalid ring sequence distance.");
+
+        Span<byte> bytes = _memory.Span;
+
+        int index = (int)(_readSequence & (_slotCount - 1));
+        int offset = Region.HeaderSize + index * _stride;
+
+        uint length = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(offset + SlotHeaderOffsets.PayloadLength)..]);
+
+        if (length > (uint)_maxPayloadBytes)
+            throw new InvalidOperationException("[PLATFORM] - Invalid payload length.");
+
+        RingSlot slot = new(
+            BinaryPrimitives.ReadUInt32LittleEndian(bytes[(offset + SlotHeaderOffsets.Epoch)..]),
+            BinaryPrimitives.ReadInt64LittleEndian(bytes[(offset + SlotHeaderOffsets.ReceiveTimestamp)..]));
+
+        handler(bytes.Slice(offset + Region.SlotHeaderSize, (int)length), slot);
+
+        // Advance only after the handler is done with the borrowed payload.
+        _readSequence = unchecked(_readSequence + 1);
+
+        Volatile.Write(ref Sequence(RingHeaderOffsets.ReadSequence), _readSequence);
+
+        return true;
+    }
 
     private ref ulong Sequence(int offset) =>
         ref MemoryMarshal.AsRef<ulong>(_memory.Span[offset..]);

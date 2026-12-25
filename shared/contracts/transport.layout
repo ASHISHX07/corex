@@ -50,3 +50,5 @@ MaxLockedBytes = 268435456
 
 [RegionKind]
 UpstoxMarketDataV3 = 1
+OrderCommands = 2
+OrderEvents = 3

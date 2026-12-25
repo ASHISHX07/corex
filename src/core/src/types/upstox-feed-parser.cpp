@@ -1,5 +1,6 @@
 #include "corex/upstox-feed.hpp"
 
+#include <array>
 #include <limits>
 #include <memory_resource>
 
@@ -9,8 +10,28 @@ namespace corex::upstox
     {
         std::pmr::unsynchronized_pool_resource& arena_block_pool()
         {
-            static thread_local std::pmr::unsynchronized_pool_resource pool;
+            static thread_local const std::pmr::pool_options options = [] {
+                std::pmr::pool_options value {};
+                value.largest_required_pool_block = 4u << 10;   // Protobuf cleanup chunks, up to 4 KiB
+                return value;
+            }();
+
+            static thread_local std::pmr::unsynchronized_pool_resource pool { options };
             return pool;
+        }
+
+        void prime_arena_block_pool()
+        {
+            constexpr std::array<std::size_t, 7> sizes { 64, 128, 256, 512, 1024, 2048, 4096 };
+
+            std::array<void*, sizes.size()> blocks {};
+            auto& pool = arena_block_pool();
+
+            for (std::size_t i = 0; i < sizes.size(); i++)
+                blocks[i] = pool.allocate(sizes[i], alignof(std::max_align_t));
+
+            for (std::size_t i = 0; i < sizes.size(); i++)
+                pool.deallocate(blocks[i], sizes[i], alignof(std::max_align_t));
         }
 
         void* allocate_arena_block(std::size_t size)
@@ -35,10 +56,10 @@ namespace corex::upstox
     }
 
     FeedParser::FeedParser(std::size_t arena_bytes)
-        : _block_size { arena_bytes },
-          _block { std::make_unique<std::byte[]>(arena_bytes) },  // value-initialised: pages are touched now, not on the hot path
+        : _block { std::make_unique<std::byte[]>(arena_bytes) },  // value-initialised: pages are touched now, not on the hot path
           _arena { make_options(_block.get(), arena_bytes) }
     {
+        prime_arena_block_pool();
     }
 
     const pb::FeedResponse* FeedParser::parse(std::span<const std::byte> payload)
@@ -61,9 +82,6 @@ namespace corex::upstox
             ++_invalid;
             return nullptr;
         }
-
-        if (_arena.SpaceAllocated() > _block_size)
-            ++_arena_growth_frames;
 
         ++_decoded;
         return response;

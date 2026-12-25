@@ -1,20 +1,26 @@
 #include "corex/engine.hpp"
 #include "corex/latency-histogram.hpp"
+#include "corex/orders.hpp"
 #include "corex/upstox-feed.hpp"
 #include "corex/upstox-market-data.hpp"
 #include "memory-directory.hpp"
+#include "order-client-internal.hpp"
+#include "order-wire.hpp"
 #include "spsc-ring-buffer.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <immintrin.h>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace corex
 {
@@ -24,6 +30,10 @@ namespace corex
     {
         // Messages taken from one region per pass, so a busy region cannot starve the others.
         constexpr std::size_t kBatchPerChannel = 64;
+
+        // Upper bound of order events handled per loop pass. Order events are
+        // drained on every pass, so this only bounds one pass' work.
+        constexpr std::size_t kOrderEventBatch = 64;
 
         std::uint64_t monotonic_ns() noexcept
         {
@@ -198,43 +208,165 @@ namespace corex
         };
     }
 
-    void run_engine(const std::string& directory_name, std::span<upstox::IMarketDataConsumer* const> consumers)
+    struct EngineImpl final
     {
-        MemoryDirectory directory { directory_name };
-
-        std::deque<Channel> channels;
-
-        for (std::size_t i = 0; i < directory.regions.size(); i++)
-            channels.emplace_back(directory.regions[i], i, consumers);
-
-        directory.mark_ready();
-
-        for (const auto& channel : channels)
-            std::cout << "[CORE] Attached to " << channel.config.name
-                      << " (kind " << channel.config.kind
-                      << ", up to " << channel.config.max_instruments << " instruments)" << std::endl;
-
-        for (;;)
+        explicit EngineImpl(const std::string& directory_name)
+            : _directory { directory_name }
         {
-            bool progressed = false;
+            for (std::size_t i = 0; i < _directory.regions.size(); ++i)
+            {
+                const auto& region = _directory.regions[i];
 
-            for (auto& channel : channels)
-                progressed |= channel.poll(kBatchPerChannel);
+                switch (region.kind)
+                {
+                case layout::RegionKind::UpstoxMarketDataV3:
+                    _market_regions.push_back(i);
+                    break;
 
-            if (progressed)
-                continue;
+                case layout::RegionKind::OrderCommands:
+                    if (_commands)
+                        throw std::runtime_error("[CORE] - Duplicate order-command region.");
 
-            if (!directory.gateway_ready())
-                break;
+                    _commands = std::make_unique<OrderChannel>(region);
+                    break;
 
-            _mm_pause();
+                case layout::RegionKind::OrderEvents:
+                    if (_events)
+                        throw std::runtime_error("[CORE] - Duplicate order-event region.");
+
+                    _events = std::make_unique<OrderChannel>(region);
+                    break;
+
+                default:
+                    throw std::runtime_error("[CORE] - Region \"" + region.name + "\" has unsupported kind " + std::to_string(region.kind) + ".");
+                }
+            }
+
+            if (!_commands || !_events)
+                throw std::runtime_error("[CORE] - The session has no order regions.");
+
+            // `new` (not make_unique) so the private OrderClient constructor is
+            // called from this friend context.
+            _orders.reset(new orders::OrderClient(
+                std::make_unique<orders::OrderClient::State>(_commands->ring)));
         }
 
-        // The gateway has stopped; take whatever it published last.
-        for (auto& channel : channels)
-            while (channel.poll(kBatchPerChannel)) {}
+        void run(std::span<upstox::IMarketDataConsumer* const> consumers,
+                 std::span<orders::IOrderListener* const> listeners)
+        {
+            std::deque<Channel> channels;
 
-        for (const auto& channel : channels)
-            channel.feed.report(channel.config.name);
+            for (const auto index : _market_regions)
+            {
+                const auto& region = _directory.regions[index];
+                channels.emplace_back(region, index, consumers);
+            }
+
+            _directory.mark_ready();
+
+            for (const auto& channel : channels)
+                std::cout << "[CORE] Attached to " << channel.config.name
+                          << " (kind " << channel.config.kind
+                          << ", up to " << channel.config.max_instruments << " instruments)" << std::endl;
+
+            for (;;)
+            {
+                bool progressed = false;
+
+                for (auto& channel : channels)
+                    progressed |= channel.poll(kBatchPerChannel);
+
+                // Order events are drained on every pass, even while market
+                // data keeps the loop busy, so they are never starved.
+                for (std::size_t i = 0; i < kOrderEventBatch && poll_order_event(listeners); ++i)
+                    progressed = true;
+
+                if (progressed)
+                    continue;
+
+                if (!_directory.gateway_ready())
+                    break;
+
+                _mm_pause();
+            }
+
+            // The gateway has stopped; take whatever it published last.
+            for (auto& channel : channels)
+                while (channel.poll(kBatchPerChannel)) {}
+
+            while (poll_order_event(listeners)) {}
+
+            for (const auto& channel : channels)
+                channel.feed.report(channel.config.name);
+        }
+
+        orders::OrderClient& orders() noexcept
+        {
+            return *_orders;
+        }
+
+    private:
+        // Mapping + ring for one order region. Not movable, so held via unique_ptr.
+        struct OrderChannel final
+        {
+            explicit OrderChannel(const RegionConfig& region)
+                : config { region },
+                  shared { region.name, region.capacity },
+                  ring { shared, config }
+            {
+            }
+
+            RegionConfig config;
+            SharedMemory shared;
+            SpscRingBuffer ring;
+        };
+
+        bool poll_order_event(std::span<orders::IOrderListener* const> listeners)
+        {
+            return _events->ring.try_consume(
+                [this, listeners](std::span<const std::byte> payload, const SlotView&)
+                {
+                    if (payload.size() != sizeof(OrderEventWire))
+                        throw std::runtime_error("[CORE] - Order event payload size does not match the contract.");
+
+                    OrderEventWire wire {};
+                    std::memcpy(&wire, payload.data(), sizeof(wire));
+
+                    if (wire.version != static_cast<std::uint16_t>(layout::OrderContract::EventVersion))
+                        throw std::runtime_error("[CORE] - Unsupported order event version.");
+
+                    const auto update = orders::decode_order_event(wire);
+
+                    _orders->on_event(update);
+
+                    for (auto* listener : listeners)
+                        if (listener)
+                            listener->on_order_update(update);
+                });
+        }
+
+        MemoryDirectory _directory;
+        std::vector<std::size_t> _market_regions;
+        std::unique_ptr<OrderChannel> _commands;
+        std::unique_ptr<OrderChannel> _events;
+        std::unique_ptr<orders::OrderClient> _orders;
+    };
+
+    Engine::Engine(const std::string& directory_name)
+        : _impl { std::make_unique<EngineImpl>(directory_name) }
+    {
+    }
+
+    Engine::~Engine() = default;
+
+    orders::OrderClient& Engine::orders() noexcept
+    {
+        return _impl->orders();
+    }
+
+    void Engine::run(std::span<upstox::IMarketDataConsumer* const> consumers,
+                     std::span<orders::IOrderListener* const> order_listeners)
+    {
+        _impl->run(consumers, order_listeners);
     }
 }

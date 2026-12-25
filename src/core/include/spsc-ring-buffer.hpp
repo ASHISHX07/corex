@@ -45,6 +45,13 @@ namespace corex::transport
         const std::byte* _slot;
     };
 
+    // One end of an SPSC ring. The producer and the consumer operations live
+    // here over one validated geometry:
+    //   producer: try_reserve() -> fill payload -> publish()
+    //   consumer: try_consume()
+    // Each region is used in exactly one direction: one process only reserves
+    // and publishes, the peer only consumes. A single instance is not
+    // thread-safe and belongs to one thread.
     class SpscRingBuffer final
     {
     private:
@@ -65,6 +72,17 @@ namespace corex::transport
         Sequence* _consumed {};
 
         Sequence _read_sequence {};
+        Sequence _write_sequence {};
+
+        std::size_t _reserved_offset {};
+        bool _slot_reserved {};
+
+        // Writes a trivially copyable value into the reserved slot header.
+        template<class T>
+        void store_header(std::size_t offset, T value) noexcept
+        {
+            std::memcpy(_bytes.data() + _reserved_offset + offset, &value, sizeof(value));
+        }
 
     public:
         SpscRingBuffer(SharedMemory& shared, const RegionConfig& config)
@@ -88,7 +106,7 @@ namespace corex::transport
             static_assert(layout::SlotHeaderOffsets::Epoch + sizeof(std::uint32_t) <= RegionConfig::slot_header_size);
             static_assert(layout::SlotHeaderOffsets::ReceiveTimestamp + sizeof(std::uint64_t) <= RegionConfig::slot_header_size);
 
-            auto* base = shared.bytes().data();
+            auto* base = _bytes.data();
 
             if (!base ||
                 reinterpret_cast<std::uintptr_t>(base) % alignment != 0 ||
@@ -107,16 +125,90 @@ namespace corex::transport
             }
 
             _published = std::start_lifetime_as<Sequence>(base + H::WriteSequence);
-
             _consumed = std::start_lifetime_as<Sequence>(base + H::ReadSequence);
 
             // Attach without resetting either shared counter.
             _read_sequence = AtomicSequence { *_consumed }.load(std::memory_order_acquire);
+            _write_sequence = AtomicSequence { *_published }.load(std::memory_order_acquire);
         }
 
         SpscRingBuffer(const SpscRingBuffer&) = delete;
         SpscRingBuffer& operator=(const SpscRingBuffer&) = delete;
 
+        // ---------- producer side ----------
+        [[nodiscard]]
+        bool has_reservation() const noexcept
+        {
+            return _slot_reserved;
+        }
+
+        // Reserves the next free slot and returns its payload view, which stays
+        // valid until publish() or cancel_reservation(). Only one reservation
+        // may be outstanding. Returns false when every slot is still unread.
+        [[nodiscard]]
+        bool try_reserve(std::span<std::byte>& payload)
+        {
+            if (_slot_reserved)
+                throw std::logic_error("[CORE] - A slot is already reserved.");
+
+            const auto consumed = AtomicSequence { *_consumed }.load(std::memory_order_acquire);
+            const auto occupied = _write_sequence - consumed;
+
+            if (occupied > _slot_count)
+                throw std::runtime_error("[CORE] - Invalid ring sequence distance.");
+
+            if (occupied == _slot_count)
+            {
+                payload = {};
+                return false;
+            }
+
+            const auto index = _write_sequence & (_slot_count - 1);
+
+            _reserved_offset = RegionConfig::header_size + index * _stride;
+            _slot_reserved = true;
+
+            payload = _bytes.subspan(_reserved_offset + RegionConfig::slot_header_size, _max_payload_bytes);
+            return true;
+        }
+
+        // Makes the reserved slot visible to the consumer. The payload must be
+        // complete before this call. Epoch and receive timestamp go into the
+        // slot header, mirroring the gateway writer.
+        void publish(std::uint32_t length, std::uint32_t epoch, std::uint64_t receive_ns)
+        {
+            if (!_slot_reserved)
+                throw std::logic_error("[CORE] - No slot is reserved.");
+
+            if (length > _max_payload_bytes)
+                throw std::invalid_argument("[CORE] - Invalid payload length.");
+
+            store_header(layout::SlotHeaderOffsets::PayloadLength, length);
+            store_header(layout::SlotHeaderOffsets::Epoch, epoch);
+            store_header(layout::SlotHeaderOffsets::ReceiveTimestamp, receive_ns);
+
+            // Publish only after the payload and the header field stores above
+            // are complete.
+            ++_write_sequence;
+
+            AtomicSequence { *_published }.store(_write_sequence, std::memory_order_release);
+
+            _slot_reserved = false;
+            _reserved_offset = 0;
+        }
+
+        // Releases the reservation without publishing anything.
+        void cancel_reservation() noexcept
+        {
+            _slot_reserved = false;
+            _reserved_offset = 0;
+        }
+
+        // ---------- consumer side ----------
+        
+
+        template<class Handler>
+        [[nodiscard]]
         template<class Handler>
         [[nodiscard]]
         bool try_consume(Handler&& handler)

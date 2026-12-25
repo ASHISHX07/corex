@@ -63,9 +63,16 @@ int main(int argc, char** argv)
     try
     {
         std::thread(watch_gateway).detach();
+
+        corex::Engine engine { argv[1] };
+
         corex::upstox::ConsoleMarketDataConsumer console {std::chrono::milliseconds { 1000 }, 8};
         std::array<corex::upstox::IMarketDataConsumer*, 1> consumers { &console };
-        corex::run_engine(argv[1], consumers);
+
+        // Order listeners are registered here when a strategy has one:
+        // std::array<corex::orders::IOrderListener*, 1> listeners { &strategy };
+        // engine.run(consumers, listeners);
+        engine.run(consumers);
 
         return 0;
     }

@@ -4,22 +4,26 @@ find_package(Threads REQUIRED)
 
 set(LAYOUT_SCRIPT "${PROJECT_SOURCE_DIR}/scripts/mapping.py")
 set(LAYOUT_SOURCE "${PROJECT_SOURCE_DIR}/shared/contracts/transport.layout")
+set(ORDER_LAYOUT_SOURCE "${PROJECT_SOURCE_DIR}/shared/contracts/order.layout")
 set(LAYOUT_DIR "${PROJECT_SOURCE_DIR}/shared/generated")
 set(LAYOUT_HEADER "${LAYOUT_DIR}/transport-layout.hpp")
+set(ORDER_LAYOUT_HEADER "${LAYOUT_DIR}/order-layout.hpp")
 
 add_custom_command(
-    OUTPUT "${LAYOUT_HEADER}"
+    OUTPUT "${LAYOUT_HEADER}" "${ORDER_LAYOUT_HEADER}"
     COMMAND "${Python3_EXECUTABLE}" "${LAYOUT_SCRIPT}" cpp
-    DEPENDS "${LAYOUT_SCRIPT}" "${LAYOUT_SOURCE}"
+    DEPENDS "${LAYOUT_SCRIPT}" "${LAYOUT_SOURCE}" "${ORDER_LAYOUT_SOURCE}"
     VERBATIM
 )
 
 add_library(corex_core STATIC
     src/memory/shared-memory.cpp
     src/engine/engine.cpp
+    src/orders/order-client.cpp
     src/types/upstox-feed-parser.cpp
     src/types/upstox-market-data.cpp
     "${LAYOUT_HEADER}"
+    "${ORDER_LAYOUT_HEADER}"
     # src/math/statistics.cpp
 )
 

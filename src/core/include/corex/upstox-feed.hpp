@@ -30,19 +30,11 @@ namespace corex::upstox
         [[nodiscard]] std::uint64_t decoded() const noexcept { return _decoded; }
         [[nodiscard]] std::uint64_t invalid() const noexcept { return _invalid; }
 
-        // Frames where total arena allocation exceeded the initial block.
-        [[nodiscard]] std::uint64_t arena_growth_frames() const noexcept
-        {
-            return _arena_growth_frames;
-        }
-
     private:
-        std::size_t _block_size;
         std::unique_ptr<std::byte[]> _block;
         google::protobuf::Arena _arena;
 
         std::uint64_t _decoded {};
         std::uint64_t _invalid {};
-        std::uint64_t _arena_growth_frames {};
     };
 }
