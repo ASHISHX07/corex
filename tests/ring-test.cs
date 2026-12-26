@@ -53,7 +53,7 @@ BinaryPrimitives.WriteUInt64LittleEndian(
 BinaryPrimitives.WriteUInt64LittleEndian(
     bytes[H.ReadSequence..], start);
 
-var ring = new SpscRingBuffer(shared, config);
+var ring = new SpscRingBuffer(shared, config, RingRole.Producer);
 
 // Verify reservation cancellation.
 

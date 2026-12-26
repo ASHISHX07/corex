@@ -7,6 +7,13 @@ namespace CoreX.Gateway.Memory;
 /// </summary>
 internal readonly record struct RingSlot(uint Epoch, long ReceiveTimestampNsec);
 
+/// <summary>Which direction this endpoint is allowed to use.</summary>
+internal enum RingRole
+{
+    Producer,
+    Consumer,
+}
+
 /// <summary>
 /// One end of an SPSC ring: the producer side (TryReserve / Publish / ReserveAsync)
 /// and the consumer side (TryConsume) share this one class and one validated
@@ -16,6 +23,7 @@ internal readonly record struct RingSlot(uint Epoch, long ReceiveTimestampNsec);
 /// </summary>
 internal sealed class SpscRingBuffer
 {
+    private readonly RingRole _role;
     private readonly Memory<byte> _memory;
     private readonly ulong _slotCount;
     private readonly int _stride;
@@ -31,7 +39,7 @@ internal sealed class SpscRingBuffer
     /// <summary>Largest message published so far, in bytes. Safe to read from any thread.</summary>
     public int LargestPayload => Volatile.Read(ref _largestPayload);
 
-    public SpscRingBuffer(SharedMemory shared, RegionConfig config, bool stampReceiveTime = false)
+    public SpscRingBuffer(SharedMemory shared, RegionConfig config, RingRole role, bool stampReceiveTime = false)
     {
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !BitConverter.IsLittleEndian)
         {
@@ -42,6 +50,7 @@ internal sealed class SpscRingBuffer
             throw new ArgumentException("[PLATFORM] - Invalid ring capacity.", nameof(shared));
 
         _stampReceiveTime = stampReceiveTime;
+        _role = role;
         _memory = shared.Memory;
         _slotCount = (ulong)config.SlotCount;
         _maxPayloadBytes = config.MaxPayloadBytes;
@@ -56,10 +65,16 @@ internal sealed class SpscRingBuffer
     /// Marks the start of a new feed connection. Every message published afterwards
     /// carries the new epoch, so the core can tell where a connection's data begins.
     /// </summary>
-    public void NewEpoch() => _epoch = unchecked(_epoch + 1);
+    public void NewEpoch()
+    {
+        EnsureRole(RingRole.Producer, nameof(NewEpoch));
+        _epoch = unchecked(_epoch + 1);
+    }
 
     public bool TryReserve(out Memory<byte> payload)
     {
+        EnsureRole(RingRole.Producer, nameof(TryReserve));
+
         if (_reservedOffset >= 0)
             throw new InvalidOperationException("[PLATFORM] - A slot is already reserved.");
 
@@ -123,6 +138,8 @@ internal sealed class SpscRingBuffer
 
     public void Publish(int length)
     {
+        EnsureRole(RingRole.Producer, nameof(Publish));
+
         if (_reservedOffset < 0)
             throw new InvalidOperationException("[PLATFORM] - No slot is reserved.");
 
@@ -145,7 +162,10 @@ internal sealed class SpscRingBuffer
         _reservedOffset = -1;
     }
 
-    public void CancelReservation() => _reservedOffset = -1;
+    public void CancelReservation()
+    {
+        EnsureRole(RingRole.Producer, nameof(CancelReservation));
+    }
 
     // Nanoseconds on the machine's monotonic clock (QueryPerformanceCounter on Windows,
     // CLOCK_MONOTONIC on Linux), the same clock std::chrono::steady_clock reads in the core.
@@ -161,6 +181,8 @@ internal sealed class SpscRingBuffer
     /// </summary>
     public bool TryConsume(ReadOnlySpanAction<byte, RingSlot> handler)
     {
+        EnsureRole(RingRole.Consumer, nameof(TryConsume));
+
         ArgumentNullException.ThrowIfNull(handler);
 
         ulong published = Volatile.Read(ref Sequence(RingHeaderOffsets.WriteSequence));
@@ -198,4 +220,10 @@ internal sealed class SpscRingBuffer
 
     private ref ulong Sequence(int offset) =>
         ref MemoryMarshal.AsRef<ulong>(_memory.Span[offset..]);
+
+    private void EnsureRole(RingRole role, string operation)
+    {
+        if (_role != role)
+            throw new InvalidOperationException($"[PLATFORM] - {operation} requires a {role} ring; this one is {_role}.");
+    }
 }

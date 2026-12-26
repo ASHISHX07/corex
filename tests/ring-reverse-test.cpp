@@ -37,7 +37,7 @@ int main(int argc, char** argv)
         // Open the data region and attach as its single writer.
         SharedMemory shared { config.name, config.capacity };
 
-        SpscRingBuffer writer { shared, config };
+        SpscRingBuffer writer { shared, config, RingRole::Producer };
 
         directory.mark_ready();
 

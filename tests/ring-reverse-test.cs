@@ -48,7 +48,7 @@ Span<byte> bytes = shared.GetSpan();
 BinaryPrimitives.WriteUInt64LittleEndian(bytes[H.WriteSequence..], start);
 BinaryPrimitives.WriteUInt64LittleEndian(bytes[H.ReadSequence..], start);
 
-var reader = new SpscRingBuffer(shared, config);
+var reader = new SpscRingBuffer(shared, config, RingRole.Consumer);
 
 // Publish the directory once the region is initialised.
 MemoryDirectory.Publish(directory, [config]);

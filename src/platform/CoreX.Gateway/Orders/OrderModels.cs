@@ -122,6 +122,18 @@ internal sealed record OrderUpdate
     public string Reason { get; init; } = "";
 }
 
+internal sealed record BrokerOrderUpdate
+{
+    public string BrokerOrderId { get; init; } = "";
+    public OrderEventKind Kind { get; init; }      // PartiallyFilled, Filled, Cancelled, Rejected, Expired
+    public int FilledLots { get; init; }           // cumulative, in lots
+    public int LastFillLots { get; init; }
+    public long AvgFillPrice { get; init; }        // paise
+    public long LastFillPrice { get; init; }       // paise
+    public long BrokerTimestamp { get; init; }
+    public string Reason { get; init; } = "";
+}
+
 internal readonly record struct BrokerOrderAck(bool Accepted, string BrokerOrderId, string? Reason)
 {
     public static BrokerOrderAck Ok(string brokerOrderId) => new(true, brokerOrderId, null);
@@ -135,4 +147,6 @@ internal interface IBrokerOrderAdapter
     Task<BrokerOrderAck> ModifyAsync(string brokerOrderId, ModifyRequest request, CancellationToken cancellationToken);
 
     Task<BrokerOrderAck> CancelAsync(string brokerOrderId, CancellationToken cancellationToken);
+
+    IAsyncEnumerable<BrokerOrderUpdate> StreamOrderUpdatesAsync(CancellationToken cancellationToken);
 }

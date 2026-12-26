@@ -18,6 +18,7 @@ global using System.Reflection;
 global using System.Globalization;
 global using System.Threading;
 global using System.Threading.Tasks;
+global using System.Threading.Channels;
 global using System.Security.Cryptography;
 global using System.Runtime.InteropServices;
 global using System.Runtime.CompilerServices;

@@ -45,6 +45,12 @@ namespace corex::transport
         const std::byte* _slot;
     };
 
+    enum class RingRole : std::uint8_t
+    {
+        Producer,
+        Consumer,
+    };
+
     // One end of an SPSC ring. The producer and the consumer operations live
     // here over one validated geometry:
     //   producer: try_reserve() -> fill payload -> publish()
@@ -61,6 +67,8 @@ namespace corex::transport
         static_assert(AtomicSequence::is_always_lock_free);
         static_assert(std::endian::native == std::endian::little);
         static_assert(sizeof(std::size_t) == 8);
+
+        RingRole _role;
 
         std::span<std::byte> _bytes;
 
@@ -85,8 +93,9 @@ namespace corex::transport
         }
 
     public:
-        SpscRingBuffer(SharedMemory& shared, const RegionConfig& config)
-            : _bytes { shared.bytes() },
+        SpscRingBuffer(SharedMemory& shared, const RegionConfig& config, RingRole role)
+            : _role { role },
+              _bytes { shared.bytes() },
               _slot_count { config.slot_count },
               _stride { RegionConfig::slot_header_size + config.max_payload_bytes },
               _max_payload_bytes { config.max_payload_bytes }
@@ -148,6 +157,9 @@ namespace corex::transport
         [[nodiscard]]
         bool try_reserve(std::span<std::byte>& payload)
         {
+            if (_role != RingRole::Producer)
+                throw std::logic_error("[CORE] - Ring is not opened as a producer.");
+
             if (_slot_reserved)
                 throw std::logic_error("[CORE] - A slot is already reserved.");
 
@@ -177,6 +189,9 @@ namespace corex::transport
         // slot header, mirroring the gateway writer.
         void publish(std::uint32_t length, std::uint32_t epoch, std::uint64_t receive_ns)
         {
+            if (_role != RingRole::Producer)
+                throw std::logic_error("[CORE] - Ring is not opened as a producer.");
+
             if (!_slot_reserved)
                 throw std::logic_error("[CORE] - No slot is reserved.");
 
@@ -209,6 +224,9 @@ namespace corex::transport
         [[nodiscard]]
         bool try_consume(Handler&& handler)
         {
+            if (_role != RingRole::Consumer)
+                throw std::logic_error("[CORE] - Ring is not opened as a consumer.");
+
             const auto published = AtomicSequence { *_published }.load(std::memory_order_acquire);
             const auto available = published - _read_sequence;
 

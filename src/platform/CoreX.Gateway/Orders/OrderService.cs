@@ -12,6 +12,7 @@ internal sealed class OrderService
     private readonly IBrokerOrderAdapter _adapter;
     private readonly Action<OrderUpdate> _publish;
     private readonly Dictionary<ulong, TrackedOrder> _orders = new();
+    private readonly Dictionary<string, TrackedOrder> _brokerOrders = new();
     private ulong _sequence;
 
     public OrderService(IBrokerOrderAdapter adapter, Action<OrderUpdate> publish)
@@ -82,6 +83,18 @@ internal sealed class OrderService
             return;
         }
 
+        if (string.IsNullOrEmpty(ack.BrokerOrderId))
+        {
+            RejectPlace(command, request, "Broker accepted the order without an order id.");
+            return;
+        }
+
+        if (_brokerOrders.ContainsKey(ack.BrokerOrderId))
+        {
+            RejectPlace(command, request, "Broker returned a duplicate order id.");
+            return;
+        }
+
         var order = new TrackedOrder
         {
             ClientOrderId = command.ClientOrderId,
@@ -91,6 +104,7 @@ internal sealed class OrderService
         };
 
         _orders.Add(command.ClientOrderId, order);
+        _brokerOrders.Add(ack.BrokerOrderId, order);
         Publish(order, command.RequestId, OrderEventKind.Accepted);
     }
 
@@ -191,6 +205,72 @@ internal sealed class OrderService
 
         order.State = OrderState.Cancelled;
         Publish(order, command.RequestId, OrderEventKind.Cancelled);
+    }
+
+    /// <summary>
+    /// Applies an asynchronous broker update (fill / cancel / expire / reject
+    /// after acceptance). Called only by the single order pump. RequestId is 0
+    /// because no client command triggered it. Unknown or terminal orders are ignored.
+    /// </summary>
+    public void ApplyBrokerUpdate(BrokerOrderUpdate update)
+    {
+        if (!_brokerOrders.TryGetValue(update.BrokerOrderId, out var order))
+            return;
+
+        if (order.State is OrderState.Filled or OrderState.Cancelled or OrderState.Rejected or OrderState.Expired)
+            return;
+
+        switch (update.Kind)
+        {
+            case OrderEventKind.PartiallyFilled:
+                order.FilledLots = update.FilledLots;
+                order.AvgFillPrice = update.AvgFillPrice;
+                order.State = OrderState.PartiallyFilled;
+                break;
+
+            case OrderEventKind.Filled:
+                order.FilledLots = update.FilledLots;
+                order.AvgFillPrice = update.AvgFillPrice;
+                order.State = OrderState.Filled;
+                break;
+
+            case OrderEventKind.Cancelled:
+                order.FilledLots = update.FilledLots;
+                order.AvgFillPrice = update.AvgFillPrice;
+                order.State = OrderState.Cancelled;
+                break;
+
+            case OrderEventKind.Rejected:
+                order.State = OrderState.Rejected;
+                break;
+
+            case OrderEventKind.Expired:
+                order.State = OrderState.Expired;
+                break;
+
+            default:
+                return;
+        }
+
+        Emit(new OrderUpdate
+        {
+            ClientOrderId = order.ClientOrderId,
+            RequestId = 0,
+            StrategyId = order.Request.StrategyId,
+            GroupId = order.Request.GroupId,
+            LegIndex = order.Request.LegIndex,
+            Kind = update.Kind,
+            State = order.State,
+            BrokerOrderId = order.BrokerOrderId,
+            FilledLots = order.FilledLots,
+            Lots = order.Request.Lots,
+            LotSize = order.Request.LotSize,
+            AvgFillPrice = order.AvgFillPrice,
+            LastFillLots = update.LastFillLots,
+            LastFillPrice = update.LastFillPrice,
+            BrokerTimestamp = update.BrokerTimestamp,
+            Reason = update.Reason,
+        });
     }
 
     private void RejectPlace(OrderCommand command, OrderRequest request, string reason)

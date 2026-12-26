@@ -178,7 +178,7 @@ namespace corex
             explicit Channel(const RegionConfig& region, upstox::FeedId feed_id, std::span<upstox::IMarketDataConsumer* const> consumers)
                 : config { region },
                 shared { region.name, region.capacity },
-                ring { shared, config },
+                ring { shared, config, RingRole::Consumer },
                 feed { config, feed_id, consumers }
             {
                 if (config.kind != layout::RegionKind::UpstoxMarketDataV3)
@@ -227,14 +227,14 @@ namespace corex
                     if (_commands)
                         throw std::runtime_error("[CORE] - Duplicate order-command region.");
 
-                    _commands = std::make_unique<OrderChannel>(region);
+                    _commands = std::make_unique<OrderChannel>(region, RingRole::Producer);
                     break;
 
                 case layout::RegionKind::OrderEvents:
                     if (_events)
                         throw std::runtime_error("[CORE] - Duplicate order-event region.");
 
-                    _events = std::make_unique<OrderChannel>(region);
+                    _events = std::make_unique<OrderChannel>(region, RingRole::Consumer);
                     break;
 
                 default:
@@ -309,10 +309,10 @@ namespace corex
         // Mapping + ring for one order region. Not movable, so held via unique_ptr.
         struct OrderChannel final
         {
-            explicit OrderChannel(const RegionConfig& region)
+            explicit OrderChannel(const RegionConfig& region, RingRole role)
                 : config { region },
                   shared { region.name, region.capacity },
-                  ring { shared, config }
+                  ring { shared, config, role }
             {
             }
 

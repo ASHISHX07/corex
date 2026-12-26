@@ -43,11 +43,11 @@ internal class CoreXPlatfrom
         using var orderCommandShared = new SharedMemory(commandConfig.Name, commandConfig.Capacity);
         using var orderEventShared = new SharedMemory(eventConfig.Name, eventConfig.Capacity);
 
-        var ring = new SpscRingBuffer(shared, config, transport.StampReceiveTime);
+        var ring = new SpscRingBuffer(shared, config, RingRole.Producer, transport.StampReceiveTime);
         builder.Services.AddSingleton(ring);
 
-        var orderCommands = new SpscRingBuffer(orderCommandShared, commandConfig);
-        var orderEvents = new SpscRingBuffer(orderEventShared, eventConfig);
+        var orderCommands = new SpscRingBuffer(orderCommandShared, commandConfig, RingRole.Consumer);
+        var orderEvents = new SpscRingBuffer(orderEventShared, eventConfig, RingRole.Producer);
         var orderTransport = new OrderTransportService(orderCommands, orderEvents, new SimulatedOrderAdapter());
         builder.Services.AddSingleton<IHostedService>(orderTransport);
 

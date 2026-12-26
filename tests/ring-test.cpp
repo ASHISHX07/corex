@@ -44,7 +44,7 @@ int main(int argc, char** argv)
             config.capacity
         };
 
-        SpscRingBuffer ring { shared, config };
+        SpscRingBuffer ring { shared, config, RingRole::Consumer };
         directory.mark_ready();
 
         constexpr std::size_t lengths[] {
