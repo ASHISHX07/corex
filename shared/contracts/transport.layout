@@ -1,0 +1,54 @@
+[Protocol]
+Magic = 0x45524F43
+Version = 4
+CacheLineSize = 64
+
+[Control]
+Capacity = 4096
+HeaderSize = 192
+EntrySize = 96
+NameSize = 64
+
+[ProcessState]
+Initializing = 0
+Ready = 1
+Stopping = 3
+Stopped = 4
+
+[ControlHeaderOffsets]
+Magic = 0
+Version = 4
+SessionId = 8
+RegionCount = 16
+GatewayState = 64
+CoreState = 128
+
+[EntryOffsets]
+Name = 0
+SlotCount = 64
+MaxPayloadBytes = 68
+Capacity = 72
+Kind = 76
+MaxInstruments = 80
+
+[Region]
+HeaderSize = 256
+SlotHeaderSize = 64
+AllocationAlignment = 4096
+
+[RingHeaderOffsets]
+WriteSequence = 0
+ReadSequence = 64
+
+[SlotHeaderOffsets]
+PayloadLength = 0
+Epoch = 4
+ReceiveTimestamp = 8
+
+[Limits]
+MaxLockedBytes = 268435456
+
+[RegionKind]
+UpstoxMarketDataV3 = 1
+OrderCommands = 2
+OrderEvents = 3

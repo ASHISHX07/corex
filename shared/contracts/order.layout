@@ -1,0 +1,175 @@
+; CoreX order-path contract.
+;
+; Every value below is a byte offset, a size, or an enum value shared by the
+; C# gateway and the C++ core. Offsets are relative to the start of the record
+; (OrderCommand, OrderEvent) or of the sub-record (PlaceOrder, ModifyOrder).
+;
+; Layout rules:
+;   - fixed-width little-endian integers, inline NUL-terminated UTF-8 text;
+;   - every multi-byte scalar is naturally aligned and padding bytes are zero;
+;   - widths are stated in the comments: u16/u32/u64/i32/i64, char[N];
+;   - char[N] holds at most N-1 payload bytes plus the terminating NUL;
+;   - a layout change bumps the matching version in [OrderContract], and both
+;     processes must then come from the same build.
+;
+; Identity:
+;   ClientOrderId    C++ allocates on place(); stable for the order's lifetime.
+;   RequestId        C++ allocates on every command (place/modify/cancel).
+;                    Events echo the RequestId of the command that caused them;
+;                    broker-initiated events carry 0.
+;
+; Commands:
+;   Place   fields in [PlaceOrderOffsets]; ClientOrderId is the new order.
+;   Modify  fields in [ModifyOrderOffsets]; targets OrderCommand.ClientOrderId.
+;           Only the fields whose ModifyField bit is set in ValidFields are
+;           read. LotSize is immutable and is not part of a modify.
+;   Cancel  payload is empty (all zero bytes); targets the command's
+;           ClientOrderId. C++ never sends a BrokerOrderId: the gateway maps
+;           the ClientOrderId to its stored BrokerOrderId and calls the broker.
+;           A cancel asks for the order's remaining open quantity.
+;
+; Quantities: Lots is the number of lots the strategy submitted; LotSize is the
+; units per lot. The gateway validates lots > 0, lot_size > 0 and converts to
+; broker units = lots x lot_size, exactly once, at the broker adapter boundary.
+; All fill quantities in events (FilledLots, LastFillLots) are in lots; Lots and
+; LotSize echo the current order values after any successful modify. Every
+; event is a full snapshot, and only the gateway changes order state.
+;
+; Lifecycle (OrderEvent.State; Kind says what changed):
+;   Pending          never sent by the gateway. C++-local placeholder only:
+;                    the order was queued by place() and no gateway event yet.
+;   Open             broker accepted the order (Kind=Accepted, BrokerOrderId set).
+;   PartiallyFilled  broker reported a partial fill (Kind=PartiallyFilled).
+;   Filled           fully filled, terminal (Kind=Filled).
+;   Cancelled        cancelled, terminal (Kind=Cancelled).
+;   Rejected         gateway validation or broker rejected, terminal (Kind=Rejected).
+;   Expired          broker expired the order, terminal (Kind=Expired).
+;   Kind Modified / ModifyRejected / CancelRejected are not state transitions:
+;   State stays the last lifecycle state (Open or PartiallyFilled).
+;   Fields that do not apply to an event are zero (e.g. last-fill fields on
+;   Accepted).
+
+[OrderContract]
+; Values carried by the Version field of each record.
+CommandVersion = 1
+EventVersion = 1
+
+[OrderCommandOffsets]
+Version = 0                  ; u16 = OrderContract.CommandVersion
+Kind = 2                     ; u16, OrderCommandKind
+Reserved = 4                 ; u32, zero
+ClientOrderId = 8            ; u64, stable id of the order
+RequestId = 16               ; u64, monotonic id of this command
+StrategyId = 24              ; char[32]
+GroupId = 56                 ; char[32], groups legs of one strategy trade
+LegIndex = 88                ; u32
+                             ; bytes 92..95: zero padding (align payload to 8)
+Payload = 96                 ; union: PlaceOrder | ModifyOrder | CancelOrder
+RecordSize = 192
+SlotSize = 192               ; max_payload_bytes of the region, multiple of 64
+
+[PlaceOrderOffsets]          ; offsets relative to OrderCommand.Payload
+LimitPrice = 0               ; i64 paise; 0 when the order type has none
+TriggerPrice = 8             ; i64 paise; 0 when the order type has none
+Lots = 16                    ; i32
+LotSize = 20                 ; i32
+Side = 24                    ; u8, OrderSide
+OrderType = 25               ; u8, OrderType
+Product = 26                 ; u8, OrderProduct
+Validity = 27                ; u8, OrderValidity
+Reserved = 28                ; u32, zero
+InstrumentKey = 32           ; char[64]
+RecordSize = 96
+
+[ModifyOrderOffsets]         ; offsets relative to OrderCommand.Payload
+LimitPrice = 0               ; i64 paise; read when ValidFields.Price is set
+TriggerPrice = 8             ; i64 paise; read when ValidFields.Trigger is set
+Lots = 16                    ; i32, new total lots; read when ValidFields.Quantity is set
+ValidFields = 20             ; u32, ModifyField bitmask; 0 is invalid
+Reserved = 24                ; u32, zero
+                             ; bytes 28..31: zero padding (record size is 32)
+RecordSize = 32
+
+[CancelOrderOffsets]         ; payload has no fields; documented for symmetry
+RecordSize = 0
+
+[OrderEventOffsets]
+Version = 0                  ; u16 = OrderContract.EventVersion
+Kind = 2                     ; u16, OrderEventKind
+Reserved = 4                 ; u32, zero
+Sequence = 8                 ; u64, gateway-assigned, monotonic per session
+ClientOrderId = 16           ; u64
+RequestId = 24               ; u64, echoes the triggering command; 0 otherwise
+StrategyId = 32              ; char[32]
+GroupId = 64                 ; char[32]
+LegIndex = 96                ; u32
+State = 100                  ; u8, OrderState after this event
+                             ; bytes 101..103: zero padding
+FilledLots = 104             ; i32, cumulative
+Lots = 108                   ; i32, ordered lots after any modify
+LotSize = 112                ; i32
+                             ; bytes 116..119: zero padding (align AvgFillPrice to 8)
+AvgFillPrice = 120           ; i64 paise
+LastFillLots = 128           ; i32
+                             ; bytes 132..135: zero padding (align LastFillPrice to 8)
+LastFillPrice = 136          ; i64 paise
+BrokerOrderId = 144          ; char[64], empty until the broker accepts
+Reason = 208                 ; char[128], empty unless the event explains itself
+BrokerTimestamp = 336        ; i64 ns since Unix epoch from the broker; 0 if unknown
+RecordSize = 344
+SlotSize = 384               ; max_payload_bytes of the region, multiple of 64
+
+[OrderCommandKind]
+Place = 1
+Modify = 2
+Cancel = 3
+
+[OrderEventKind]
+Accepted = 1
+Rejected = 2
+PartiallyFilled = 3
+Filled = 4
+Cancelled = 5
+CancelRejected = 6
+Modified = 7
+ModifyRejected = 8
+Expired = 9
+
+[OrderState]
+Pending = 1
+Open = 2
+PartiallyFilled = 3
+Filled = 4
+Cancelled = 5
+Rejected = 6
+Expired = 7
+
+[OrderSide]
+Buy = 1
+Sell = 2
+
+[OrderType]
+Market = 1
+Limit = 2
+StopLossLimit = 3
+StopLossMarket = 4
+
+[OrderProduct]
+Delivery = 1
+Intraday = 2
+
+[OrderValidity]
+Day = 1
+ImmediateOrCancel = 2
+
+[ModifyField]
+Price = 1
+Quantity = 2
+Trigger = 4
+
+[OrderText]
+StrategyIdBytes = 32         ; char[32], at most 31 payload bytes + NUL
+GroupIdBytes = 32            ; char[32]
+InstrumentKeyBytes = 64      ; char[64]
+BrokerOrderIdBytes = 64      ; char[64]
+ReasonBytes = 128            ; char[128]
