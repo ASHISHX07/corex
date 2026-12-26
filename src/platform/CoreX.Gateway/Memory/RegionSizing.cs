@@ -1,4 +1,5 @@
 using static CoreX.Gateway.Transport.TransportLayout;
+using static CoreX.Gateway.Transport.OrderLayout;
 
 namespace CoreX.Gateway.Memory;
 
@@ -116,6 +117,39 @@ internal static class RegionSizing
             $"[PLATFORM] - Market data region \"{name}\": {instruments:N0} instruments ({instrumentSource}), " +
             $"mode {mode}, {payload:N0} B/slot ({payloadSource}) x {slots} slots " +
             $"= {Mib(capacity)} of {Mib(limit)} limit.";
+
+        return (region, summary);
+    }
+
+    private const int OrderSlotCount = 64;
+
+    public static (RegionConfig Region, string Summary) ForOrderCommands(string name)
+        => ForOrder(name, OrderCommandOffsets.SlotSize, RegionKind.OrderCommands, "OrderCommands");
+
+    public static (RegionConfig Region, string Summary) ForOrderEvents(string name)
+        => ForOrder(name, OrderEventOffsets.SlotSize, RegionKind.OrderEvents, "OrderEvents");
+
+    private static (RegionConfig Region, string Summary) ForOrder(string name, int payloadBytes, int kind, string label)
+    {
+        int slots = OrderSlotCount;
+
+        if (!BitOperations.IsPow2(slots) || slots is < MinSlots or > MaxSlots)
+            throw new InvalidOperationException(
+                $"[PLATFORM] - Internal order slot policy must be a power of two between {MinSlots} and {MaxSlots}, got {slots}.");
+
+        if (payloadBytes <= 0 || payloadBytes % Protocol.CacheLineSize != 0)
+            throw new InvalidOperationException(
+                $"[PLATFORM] - {label} payload size {payloadBytes} is not a multiple of {Protocol.CacheLineSize}.");
+
+        var region = new RegionConfig(name, slots, payloadBytes, kind);
+        int capacity = region.Capacity;
+
+        if (capacity > Limits.MaxLockedBytes - Control.Capacity)
+            throw new InvalidOperationException(
+                $"[PLATFORM] - {label} region \"{name}\" needs {capacity:N0} bytes, which exceeds the lock budget.");
+
+        string summary =
+            $"[PLATFORM] - {label} region \"{name}\": {payloadBytes:N0} B/slot x {slots} slots = {capacity:N0} bytes.";
 
         return (region, summary);
     }

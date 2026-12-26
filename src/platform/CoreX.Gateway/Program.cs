@@ -31,13 +31,25 @@ internal class CoreXPlatfrom
         var (config, sizing) = RegionSizing.ForMarketData($"{directoryName}-MarketData", broker.OptionChains, UpstoxWSFeedV3.DefaultFeedMode);
         Console.WriteLine(sizing);
 
-        SharedMemory.ConfigureLockBudget(config);
+        var (commandConfig, commandSizing) = RegionSizing.ForOrderCommands($"{directoryName}-OrderCommands");
+        var (eventConfig, eventSizing) = RegionSizing.ForOrderEvents($"{directoryName}-OrderEvents");
+        Console.WriteLine(commandSizing);
+        Console.WriteLine(eventSizing);
+
+        SharedMemory.ConfigureLockBudget(config, commandConfig, eventConfig);
 
         using var directory = new SharedMemory(directoryName, MemoryDirectory.Capacity);
         using var shared = new SharedMemory(config.Name, config.Capacity);
+        using var orderCommandShared = new SharedMemory(commandConfig.Name, commandConfig.Capacity);
+        using var orderEventShared = new SharedMemory(eventConfig.Name, eventConfig.Capacity);
 
         var ring = new SpscRingBuffer(shared, config, transport.StampReceiveTime);
         builder.Services.AddSingleton(ring);
+
+        var orderCommands = new SpscRingBuffer(orderCommandShared, commandConfig);
+        var orderEvents = new SpscRingBuffer(orderEventShared, eventConfig);
+        var orderTransport = new OrderTransportService(orderCommands, orderEvents, new SimulatedOrderAdapter());
+        builder.Services.AddSingleton<IHostedService>(orderTransport);
 
         using IHost host = builder.Build();
         var stoppingToken = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;        
@@ -46,7 +58,7 @@ internal class CoreXPlatfrom
         {
             await host.StartAsync(stoppingToken);
 
-            MemoryDirectory.Publish(directory, [config]);
+            MemoryDirectory.Publish(directory, [config, commandConfig, eventConfig]);
             Console.WriteLine("[PLATFORM] - Waiting for core...");
             
             await RunSessionAsync(host.Services, directory, directoryName, stoppingToken);

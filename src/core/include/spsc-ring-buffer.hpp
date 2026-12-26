@@ -62,7 +62,7 @@ namespace corex::transport
         static_assert(std::endian::native == std::endian::little);
         static_assert(sizeof(std::size_t) == 8);
 
-        std::span<const std::byte> _bytes;
+        std::span<std::byte> _bytes;
 
         std::size_t _slot_count;
         std::size_t _stride;
@@ -205,10 +205,6 @@ namespace corex::transport
         }
 
         // ---------- consumer side ----------
-        
-
-        template<class Handler>
-        [[nodiscard]]
         template<class Handler>
         [[nodiscard]]
         bool try_consume(Handler&& handler)
@@ -233,7 +229,7 @@ namespace corex::transport
                 throw std::runtime_error("[CORE] - Invalid payload length.");
 
             // The payload is borrowed only for this call.
-            const auto payload = _bytes.subspan(offset + RegionConfig::slot_header_size, length);
+            const std::span<const std::byte> payload = std::span<const std::byte> { _bytes }.subspan(offset + RegionConfig::slot_header_size, length);
 
             if constexpr (std::invocable<Handler&, std::span<const std::byte>, const SlotView&>)
                 handler(payload, SlotView { slot });

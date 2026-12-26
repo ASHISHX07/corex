@@ -46,6 +46,7 @@ global using CoreX.Gateway.Profilers;
 global using CoreX.Gateway.Timers;
 global using CoreX.Gateway.Memory;
 global using CoreX.Gateway.Brokers;
+global using CoreX.Gateway.Orders;
 
 // Third-Party
 global using Microsoft.Extensions.Logging;
