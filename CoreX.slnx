@@ -1,4 +1,5 @@
 <Solution>
+  <Folder Name="/src/" />
 
   <!-- C++ project -->
   <!-- <Folder Name="/src/core" />
@@ -7,6 +8,7 @@
 
   <!-- C# project -->
   <Folder Name="/src/platform/">
+    <Project Path="src/platform/CoreX.Desktop/CoreX.Desktop.csproj" />
     <Project Path="src/platform/CoreX.Gateway/CoreX.Gateway.csproj" />
   </Folder>
 
