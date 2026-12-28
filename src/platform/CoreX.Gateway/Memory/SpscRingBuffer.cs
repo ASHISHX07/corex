@@ -165,6 +165,7 @@ internal sealed class SpscRingBuffer
     public void CancelReservation()
     {
         EnsureRole(RingRole.Producer, nameof(CancelReservation));
+        _reservedOffset = -1;
     }
 
     // Nanoseconds on the machine's monotonic clock (QueryPerformanceCounter on Windows,
