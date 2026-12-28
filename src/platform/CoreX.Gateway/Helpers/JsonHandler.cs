@@ -100,6 +100,18 @@ internal static class JsonHandler
         return await JsonSerializer.DeserializeAsync(readStream, typeInfo, cancellationToken);
     }
 
+    public static async Task<string?> ReadRawAsync(string path, CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(path)) return null;
+        return await File.ReadAllTextAsync(path, cancellationToken);
+    }
+
+    public static async Task WriteRawAsync(string path, string content, CancellationToken cancellationToken = default)
+    {
+        EnsureDirectory(path);
+        await File.WriteAllTextAsync(path, content, cancellationToken);
+    }
+
     private static void EnsureDirectory(string path)
     {
         string? directory = Path.GetDirectoryName(path);

@@ -101,9 +101,10 @@ internal class Upstox(
         {
             string cacheName = index.Replace("|", "-").Replace(" ", "");
             string path = Path.Combine(_upstoxCachePath, $"{cacheName}.option-contracts.json");
-            var instruments = await JsonHandler.ReadJsonAsync(path, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
 
-            if (instruments is null || !DateOnly.FromDateTime(instruments.SavedAt.LocalDateTime).IsSameDay())
+            var instruments = await TryReadFreshCacheAsync(path, cancellationToken);
+
+            if (instruments is null)
             {
                 var uriBuilder = new UriBuilder(_httpclient.BaseAddress!)
                 {
@@ -116,10 +117,12 @@ internal class Upstox(
                 using var response = await _httpclient.GetAsync(uriBuilder.Uri, cancellationToken);
                 response.EnsureSuccessStatusCode();
 
-                instruments = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken)
+                string json = await response.Content.ReadAsStringAsync(cancellationToken);
+
+                instruments = JsonSerializer.Deserialize(json, UpstoxResponseJsonContext.Default.UpstoxOptionContracts)
                     ?? throw new JsonException("[PLATFORM] - Invalid option contract response");
 
-                await JsonHandler.WriteJsonAsync(path, instruments, UpstoxResponseJsonContext.Default.UpstoxOptionContracts, cancellationToken);
+                await JsonHandler.WriteRawAsync(path, json, cancellationToken);
 
                 logger.LogDebug(
                     "[PLATFORM] - Retrieved {Count} option contracts for {InstrumentKey}",
@@ -129,8 +132,26 @@ internal class Upstox(
             }
             indexInstruments.Add(index, instruments);
         }
-
         return indexInstruments;
+    }
+
+    private async Task<UpstoxOptionContracts?> TryReadFreshCacheAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path) || !DateOnly.FromDateTime(File.GetLastWriteTime(path)).IsSameDay())
+            return null;
+
+        string? json = await JsonHandler.ReadRawAsync(path, cancellationToken);
+        if (json is null) return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize(json, UpstoxResponseJsonContext.Default.UpstoxOptionContracts);
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "[PLATFORM] - Discarding corrupt option-contract cache at {Path}", path);
+            return null;
+        }
     }
 
     private async Task<Dictionary<string, List<UpstoxOptionsWindow>>> GetOptionWindowsAsync(

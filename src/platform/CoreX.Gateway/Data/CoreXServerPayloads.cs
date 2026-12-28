@@ -6,18 +6,10 @@
     RespectRequiredConstructorParameters = true,
     RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(Credentials))]
-[JsonSerializable(typeof(CoreXServerOptions))]
-[JsonSerializable(typeof(CoreXServerOptions.CoreXServerEndpoints))]
 [JsonSerializable(typeof(BrokerAuthPayload))]
-[JsonSerializable(typeof(BrokerAuthPayload.BrokerCredentials))]
 [JsonSerializable(typeof(BrokerAuthSessionResponse))]
 [JsonSerializable(typeof(BrokerAuthSuccessResponse))]
-[JsonSerializable(typeof(BrokerAuthSuccessResponse.TokenInfo))]
-[JsonSerializable(typeof(BrokerAuthSuccessResponse.ProfileInfo))]
 [JsonSerializable(typeof(CoreXServerError))]
-[JsonSerializable(typeof(BrokerOptions))]
-[JsonSerializable(typeof(BrokerOptions.BrokerEndpoints))]
-[JsonSerializable(typeof(BrokerOptions.OptionConfig))]
 internal partial class CoreXServerPayloadJsonContext : JsonSerializerContext
 {
 }
@@ -104,6 +96,11 @@ internal sealed record BrokerOptions
         public string WsFeedAuthEndpoint { get; set; } = string.Empty;
         public string PortfolioFeedEndpoint { get; set; } = string.Empty;
         public string WsPortfolioFeedAuthEndpoint { get; set; } = string.Empty;
+        public string GetFundAndMarginEndpoint { get; set; } = string.Empty;
+        public string GetOiEndpoint { get; set; } = string.Empty;
+        public string GetOiChangeEndpoint { get; set; } = string.Empty;
+        public string GetMaxPainEndpoint { get; set; } = string.Empty;
+        public string GetPcrEndpoint { get; set; } = string.Empty;
     }
 
     internal sealed class OptionConfig

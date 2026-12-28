@@ -1,23 +1,22 @@
 ﻿namespace CoreX.Gateway.Brokers;
 
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Strict),
-    JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Strict)]
 [JsonSerializable(typeof(UpstoxProfileInfo))]
-[JsonSerializable(typeof(UpstoxProfileInfo.UserData))]
 [JsonSerializable(typeof(UpstoxOptionContracts))]
-[JsonSerializable(typeof(UpstoxOptionContracts.Contract))]
 [JsonSerializable(typeof(UpstoxMarketQuoteResponse))]
 [JsonSerializable(typeof(UpstoxLtpResponse))]
-[JsonSerializable(typeof(UpstoxLtpResponse.LtpcData))]
+[JsonSerializable(typeof(UpstoxGetFundsAndMarginV3Response))]
 internal partial class UpstoxResponseJsonContext : JsonSerializerContext
 {
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record UpstoxProfileInfo(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("data")] UpstoxProfileInfo.UserData Data
 )
 {
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record UserData(
         [property: JsonPropertyName("email")] string Email,
         [property: JsonPropertyName("exchanges")] string[] Exchanges,
@@ -33,14 +32,12 @@ internal sealed record UpstoxProfileInfo(
     );
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record UpstoxOptionContracts(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("data")] List<UpstoxOptionContracts.Contract> Contracts
 )
 {
-    [property: JsonPropertyName("saved_at")]
-    public DateTimeOffset SavedAt { get; set; } = Time.GetTime().GetLocalNow();
-
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record Contract(
         [property: JsonPropertyName("instrument_key")] string InstrumentKey,
@@ -51,11 +48,13 @@ internal sealed record UpstoxOptionContracts(
     );
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record UpstoxMarketQuoteResponse(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("data")] Dictionary<string, UpstoxMarketQuoteResponse.InstrumentQuote> InstrumentData
 )
 {
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record InstrumentQuote(
         [property: JsonPropertyName("instrument_token")] string InstrumentToken,
         [property: JsonPropertyName("ohlc")] OhlcData? Ohlc = null,
@@ -86,20 +85,23 @@ internal sealed record UpstoxMarketQuoteResponse(
         [property: JsonPropertyName("cas_eligible")] bool? CasEligible = null
     );
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record OhlcData(
         [property: JsonPropertyName("open")] double? Open = null,
         [property: JsonPropertyName("high")] double? High = null,
         [property: JsonPropertyName("low")] double? Low = null,
         [property: JsonPropertyName("close")] double? Close = null,
         [property: JsonPropertyName("volume")] long? Volume = null,
-        [property: JsonPropertyName("ts")] long? TimeStamp = null
+        [property: JsonPropertyName("ts")] long? Timestamp = null
     );
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record DepthData(
         [property: JsonPropertyName("buy")] OrderBookEntry[]? Buy = null,
         [property: JsonPropertyName("sell")] OrderBookEntry[]? Sell = null
     );
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record OrderBookEntry(
         [property: JsonPropertyName("quantity")] int Quantity,
         [property: JsonPropertyName("price")] double Price,
@@ -107,11 +109,13 @@ internal sealed record UpstoxMarketQuoteResponse(
     );
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record UpstoxLtpResponse(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("data")] Dictionary<string, UpstoxLtpResponse.LtpcData> Data
 )
 {
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record LtpcData(
         [property: JsonPropertyName("last_price")] double Ltp,
         [property: JsonPropertyName("instrument_token")] string InstrumentKey,
@@ -121,9 +125,117 @@ internal sealed record UpstoxLtpResponse(
     );
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+internal sealed record UpstoxGetFundsAndMarginV3Response(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("data")] UpstoxGetFundsAndMarginV3Response.FundsAndMargin Data
+)
+{
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record FundsAndMargin(
+        [property: JsonPropertyName("available_to_trade")] AvailableToTrade AvailableToTrade,
+        [property: JsonPropertyName("unavailable_to_trade")] UnavailableToTrade UnavailableToTrade
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record AvailableToTrade(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("cash_available_to_trade")] CashAvailableToTrade CashAvailableToTrade,
+        [property: JsonPropertyName("pledge_available_to_trade")] PledgeAvailableToTrade PledgeAvailableToTrade
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record CashAvailableToTrade(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("cash")] CashBalance Cash,
+        [property: JsonPropertyName("margin_used")] CashMarginUsed MarginUsed
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record CashBalance(
+        [property: JsonPropertyName("opening_balance")] double OpeningBalance,
+        [property: JsonPropertyName("added_today")] double AddedToday,
+        [property: JsonPropertyName("withdrawn_today")] double WithdrawnToday,
+        [property: JsonPropertyName("amount_from_stock_sale")] double AmountFromStockSale,
+        [property: JsonPropertyName("unpaid_charges")] double UnpaidCharges
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record CashMarginUsed(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("mtf")] double Mtf,
+        [property: JsonPropertyName("loss")] Loss Loss,
+        [property: JsonPropertyName("span_exposure")] double SpanExposure,
+        [property: JsonPropertyName("cash_margin_var_elm")] double CashMarginVarElm,
+        [property: JsonPropertyName("premium_present")] double PremiumPresent,
+        [property: JsonPropertyName("delivery_margin")] DeliveryMargin DeliveryMargin
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record Loss(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("realised")] double Realised,
+        [property: JsonPropertyName("unrealised")] double UnRealised
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record PledgeAvailableToTrade(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("margin_from_pledge")] MarginFromPledge MarginFromPledge,
+        [property: JsonPropertyName("margin_used")] PledgeMarginUsed MarginUsed
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record MarginFromPledge(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("equity")] double Equity,
+        [property: JsonPropertyName("mutual_funds")] double MutualFunds
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record PledgeMarginUsed(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("mtf")] double Mtf,
+        [property: JsonPropertyName("span_exposure")] double SpanExposure,
+        [property: JsonPropertyName("cash_margin_var_elm")] double CashMarginVarElm,
+        [property: JsonPropertyName("premium_present")] double PremiumPresent,
+        [property: JsonPropertyName("delivery_margin")] DeliveryMargin DeliveryMargin
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record DeliveryMargin(
+        [property: JsonPropertyName("total")] double Total,
+        [property: JsonPropertyName("equity")] double Equity,
+        [property: JsonPropertyName("fo_settlement")] double FoSettlement
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record UnavailableToTrade(
+        [property: JsonPropertyName("cash_unavailable_to_trade")] CashUnavailableToTrade CashUnavailableToTrade,
+        [property: JsonPropertyName("pledge_unavailable_to_trade")] PledgeUnavailableToTrade PledgeUnavailableToTrade
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record CashUnavailableToTrade(
+        [property: JsonPropertyName("unsettled_profit")] UnsettledProfit UnsettledProfit
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record UnsettledProfit(
+        [property: JsonPropertyName("todays_profit")] double TodaysProfit,
+        [property: JsonPropertyName("previous_days")] double PreviousDays
+    );
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record PledgeUnavailableToTrade(
+        [property: JsonPropertyName("equity")] double Equity,
+        [property: JsonPropertyName("mutual_funds")] double MutualFunds
+    );
+}
+
 internal sealed class UpstoxOptionsWindow
 {
-    internal readonly record struct Strike(double StrikePrice, string? CE, String? PE);
+    internal readonly record struct Strike(double StrikePrice, string? CE, string? PE);
     private readonly Strike[] _strikes;
 
     // ---------- METADATA ----------
