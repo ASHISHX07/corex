@@ -7,7 +7,8 @@ internal static class Fs
     private static readonly string appData                  = Path.Combine(localAppData, "CoreX");
 
     public static readonly string CachePath                 = Path.Combine(appData, "cache");
-    public static readonly string SessionPath               = Path.Combine(CachePath, "session.json");
+    public static readonly string SessionPath               = Path.Combine(CachePath, "session.bin");
+    public static readonly string SessionKeyPath            = Path.Combine(CachePath, "session.key");
     public static readonly string DataPath                  = Path.Combine(appData, "data");
     public static readonly string SystemLogsPath            = Path.Combine(appData, "logs", @"system");
     public static readonly string NetworkLogsPath           = Path.Combine(appData, "logs", @"network");

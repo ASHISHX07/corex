@@ -22,6 +22,7 @@ global using System.Threading.Channels;
 global using System.Security.Cryptography;
 global using System.Runtime.InteropServices;
 global using System.Runtime.CompilerServices;
+global using System.Runtime.Versioning;
 global using System.Collections.Generic;
 global using System.Collections.Concurrent;
 global using System.Linq;

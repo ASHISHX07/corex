@@ -2,14 +2,21 @@ namespace CoreX.Gateway.Helpers;
 
 internal static class CacheHandler
 {
-    public static Task WriteSessionAsync(Session session, CancellationToken cancellationToken = default) =>
-        JsonHandler.WriteJsonAsync(Fs.SessionPath, session, CoreXDataSerializerContext.Default.Session, cancellationToken);
-
-    public static async Task<Session?> ReadSessionAsync(CancellationToken cancellationToken = default)
+    public static Task WriteSessionAsync(Session session, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(Fs.SessionPath))
-            return null;
-        else
-            return await JsonHandler.ReadJsonAsync(Fs.SessionPath, CoreXDataSerializerContext.Default.Session, cancellationToken);
+        byte[] plain = JsonSerializer.SerializeToUtf8Bytes(session, CoreXDataSerializerContext.Default.Session);
+        SecretStore.WriteSecret(Fs.SessionPath, plain);
+        return Task.CompletedTask;
+    }
+
+    public static Task<Session?> ReadSessionAsync(CancellationToken cancellationToken = default)
+    {
+        byte[]? plain = SecretStore.TryReadSecret(Fs.SessionPath);
+
+        if (plain is null)
+            return Task.FromResult<Session?>(null);
+
+        Session? session = JsonSerializer.Deserialize(plain, CoreXDataSerializerContext.Default.Session);
+        return Task.FromResult(session);
     }
 }
