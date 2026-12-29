@@ -18,7 +18,7 @@ internal class CoreXPlatfrom
                 ContentRootPath = AppContext.BaseDirectory
             }
         );
-
+        
         builder.Logging.Services.AddSingleton<ILoggerProvider, GatewayFileLoggerProvider>();
         CoreXDi.RegisterServices(builder.Services, builder.Configuration);
 

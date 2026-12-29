@@ -3,20 +3,212 @@
         xmlns:vm="using:CoreX.Desktop.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        mc:Ignorable="d" d:DesignWidth="1120" d:DesignHeight="720"
         x:Class="CoreX.Desktop.Views.MainWindow"
         x:DataType="vm:MainViewModel"
-        Icon="/Assets/avalonia-logo.ico"
-        Title="CoreX.Desktop">
+        Icon="/Assets/corex.ico"
+        Title="CoreX"
+        Width="1120" Height="720"
+        MinWidth="920" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        WindowDecorations="None"
+        Background="#080D14"
+        RequestedThemeVariant="Dark">
 
-    <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-             to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainViewModel />
-    </Design.DataContext>
+    <Window.Resources>
+        <SolidColorBrush x:Key="CorexChromeBrush" Color="#0B121C" />
+        <SolidColorBrush x:Key="CorexPanelBrush" Color="#0E1824" />
+        <SolidColorBrush x:Key="CorexBorderBrush" Color="#172535" />
+        <SolidColorBrush x:Key="CorexTextBrush" Color="#EAF1F8" />
+        <SolidColorBrush x:Key="CorexMutedBrush" Color="#7D90A6" />
+    </Window.Resources>
 
-    <TextBox Text="{Binding Greeting}"
-             HorizontalAlignment="Center"
-             VerticalAlignment="Center" />
+    <Window.Styles>
+        <Style Selector="Button.caption">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="31" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#A9BCCF" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.caption:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#17293B" />
+        </Style>
+        <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#C42B1C" />
+        </Style>
 
+        <Style Selector="Button.nav">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#0F1C2B" />
+        </Style>
+        <Style Selector="Button.nav.active">
+            <Setter Property="Background" Value="#0E1824" />
+        </Style>
+        <Style Selector="Button.nav.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#0E1824" />
+        </Style>
+    </Window.Styles>
+
+    <Grid>
+        <Grid RowDefinitions="32,*">
+
+            <!-- Custom title bar: logo + drag area + caption buttons only -->
+            <Border Grid.Row="0" Background="{StaticResource CorexChromeBrush}"
+                    BorderBrush="{StaticResource CorexBorderBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border Grid.Column="0" Padding="12,0" Background="Transparent"
+                            PointerPressed="OnTitleBarPointerPressed">
+                        <Image Source="/Assets/corex.ico" Width="16" Height="16" VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Grid.Column="1" Background="Transparent" PointerPressed="OnTitleBarPointerPressed" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <Button Classes="caption" Content="&#x2013;" Click="OnMinimizeClick" />
+                        <Button Classes="caption" Content="&#x25A1;" Click="OnMaximizeClick" />
+                        <Button Classes="caption close" Content="&#x2715;" Click="OnCloseClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" ColumnDefinitions="236,*">
+                <!-- Sidebar -->
+                <Border Grid.Column="0" Background="#0A111A"
+                        BorderBrush="{StaticResource CorexBorderBrush}" BorderThickness="0,0,1,0">
+                    <StackPanel Margin="14,20,14,14" Spacing="4">
+                        <TextBlock Text="WORKSPACE" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="#5F748B" LetterSpacing="1.4" Margin="10,0,0,8" />
+
+                        <Button x:Name="OverviewNav" Classes="nav active" Click="OnShowOverviewClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Ellipse Width="7" Height="7" Fill="#46B27A" VerticalAlignment="Center" />
+                                <TextBlock Text="Overview" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource CorexTextBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="ConfigNav" Classes="nav" Click="OnShowConfigClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Ellipse Width="7" Height="7" Fill="#3E5167" VerticalAlignment="Center" />
+                                <TextBlock Text="Configuration" FontSize="13.5" Foreground="#B4C6D8" />
+                            </StackPanel>
+                        </Button>
+
+                        <Border Padding="12,10" CornerRadius="9">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Ellipse Width="7" Height="7" Fill="#3E5167" VerticalAlignment="Center" />
+                                <TextBlock Text="Activity &amp; logs" FontSize="13.5" Foreground="#8195AA" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Padding="12,10" CornerRadius="9">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Ellipse Width="7" Height="7" Fill="#3E5167" VerticalAlignment="Center" />
+                                <TextBlock Text="Preferences" FontSize="13.5" Foreground="#8195AA" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Overview pane -->
+                <Grid x:Name="OverviewPanel" Grid.Column="1">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                        <Border Width="112" Height="112" CornerRadius="28" Background="#0E1A27"
+                                BorderBrush="#1C3247" BorderThickness="1"
+                                BoxShadow="0 22 50 0 #40000000">
+                            <Image Source="/Assets/corex.ico" Width="66" Height="66"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="CoreX" FontSize="34" FontWeight="Bold"
+                                   Foreground="{StaticResource CorexTextBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Trading workspace" FontSize="15"
+                                   Foreground="{StaticResource CorexMutedBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="The desktop window is a passive view of the engine. It is optional, and the gateway and core run without it."
+                                   FontSize="12.5" Foreground="#5F748B" TextWrapping="Wrap"
+                                   TextAlignment="Center" MaxWidth="430" Margin="0,10,0,0" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Configuration pane -->
+                <ScrollViewer x:Name="ConfigPanel" Grid.Column="1" IsVisible="False">
+                    <StackPanel Margin="36,30,36,30" Spacing="18" MaxWidth="560" HorizontalAlignment="Left">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Configuration" FontSize="24" FontWeight="SemiBold"
+                                       Foreground="{StaticResource CorexTextBrush}" />
+                            <TextBlock Text="Saved to config/appsettings.json. Changes take effect the next time the gateway starts."
+                                       FontSize="12.5" Foreground="#6F8398" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Background="{StaticResource CorexPanelBrush}"
+                                BorderBrush="{StaticResource CorexBorderBrush}" BorderThickness="1"
+                                CornerRadius="12" Padding="22,20">
+                            <StackPanel Spacing="18">
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Active broker" FontSize="12.5" Foreground="#A8BED2" />
+                                    <ComboBox x:Name="BrokerBox" Width="220" HorizontalAlignment="Left" />
+                                    <TextBlock Text="Only Upstox is currently implemented by the gateway."
+                                               FontSize="11" Foreground="#5C7187" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Market data poll interval (ms)" FontSize="12.5" Foreground="#A8BED2" />
+                                    <TextBox x:Name="ApiPollIntervalBox" Width="140" HorizontalAlignment="Left" />
+                                    <TextBlock Text="Used by the broker REST polling loops (quote / LTP streams)."
+                                               FontSize="11" Foreground="#5C7187" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Authentication poll interval (ms)" FontSize="12.5" Foreground="#A8BED2" />
+                                    <TextBox x:Name="CoreXServerPollIntervalBox" Width="140" HorizontalAlignment="Left" />
+                                    <TextBlock Text="Used while polling the CoreX server for the broker login result."
+                                               FontSize="11" Foreground="#5C7187" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="14">
+                                    <Button x:Name="SaveConfigButton" Classes="accent"
+                                            Content="Save changes" Click="OnSaveConfigClick" />
+                                    <TextBlock x:Name="ConfigStatusText" VerticalAlignment="Center"
+                                               FontSize="12" Foreground="#7FC8A0" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- Resize grips (WindowDecorations=None removes the OS border) -->
+        <Border HorizontalAlignment="Left" Width="5" Background="Transparent"
+                Cursor="SizeWestEast" PointerPressed="OnResizeWest" />
+        <Border HorizontalAlignment="Right" Width="5" Background="Transparent"
+                Cursor="SizeWestEast" PointerPressed="OnResizeEast" />
+        <Border VerticalAlignment="Top" Height="5" Background="Transparent"
+                Cursor="SizeNorthSouth" PointerPressed="OnResizeNorth" />
+        <Border VerticalAlignment="Bottom" Height="5" Background="Transparent"
+                Cursor="SizeNorthSouth" PointerPressed="OnResizeSouth" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Width="10" Height="10"
+                Background="Transparent" Cursor="TopLeftCorner" PointerPressed="OnResizeNorthWest" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="10" Height="10"
+                Background="Transparent" Cursor="TopRightCorner" PointerPressed="OnResizeNorthEast" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="10" Height="10"
+                Background="Transparent" Cursor="BottomLeftCorner" PointerPressed="OnResizeSouthWest" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="10" Height="10"
+                Background="Transparent" Cursor="BottomRightCorner" PointerPressed="OnResizeSouthEast" />
+    </Grid>
 </Window>
