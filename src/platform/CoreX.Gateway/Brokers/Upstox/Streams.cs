@@ -1,104 +1,9 @@
 ﻿namespace CoreX.Gateway.Brokers;
 
-internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConfig, ILogger<Upstox> logger) : IDisposable
+internal class UpstoxDataStreams(UpstoxRestClient restClient, HttpClient httpClient, BrokerOptions brokerConfig, ILogger<Upstox> logger) : IDisposable
 {
+    private readonly UpstoxRestClient _restClient = restClient;
     private UpstoxWSFeedV3 UpstoxWsClient = new(httpClient, brokerConfig, logger);
-
-    public async Task<UpstoxMarketQuoteResponse> GetQuoteAsync(string[] instruments, CancellationToken cancellationToken = default)
-    {
-        if (instruments.Length is < 1 or > 500)
-            throw new ArgumentException("Upstox quotes require between 1 and 500 instruments per request.", nameof(instruments));
-
-        string keys = string.Join(",", instruments.Select(Uri.EscapeDataString));
-        string query = $"instrument_key={keys}";
-
-        UriBuilder uriBuilder = new(brokerConfig.BaseUri)
-        {
-            Path = brokerConfig.Endpoints.GetQuotes,
-            Query = query
-        };
-
-        using var response = await httpClient.GetAsync(uriBuilder.Uri, cancellationToken);
-        response.EnsureSuccessStatusCode();
-
-        var quote = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxMarketQuoteResponse, cancellationToken)
-            ?? throw new JsonException("[PLATFORM] - Failed to deserialize upstox market quote.");
-
-        return quote;
-    }
-
-    public async IAsyncEnumerable<UpstoxMarketQuoteResponse> QuoteStreamAsync(
-        string[] instruments,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        if (instruments.Length is < 1 or > 500)
-            throw new ArgumentException("Upstox quotes require between 1 and 500 instruments per request.", nameof(instruments));
-
-        string keys = string.Join(",", instruments.Select(Uri.EscapeDataString));
-        string query = $"instrument_key={keys}";
-
-        UriBuilder uriBuilder = new(brokerConfig.BaseUri)
-        {
-            Path = brokerConfig.Endpoints.GetQuotes,
-            Query = query
-        };
-
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(brokerConfig.ApiPollIntervalMs));
-        do
-        {
-            UpstoxMarketQuoteResponse quotes;
-
-            using (var response = await httpClient.GetAsync(uriBuilder.Uri, cancellationToken))
-            {
-                response.EnsureSuccessStatusCode();
-
-                quotes = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxMarketQuoteResponse, cancellationToken)
-                    ?? throw new JsonException("[PLATFORM] - Failed to deserialize Upstox market quote.");
-            }
-
-            yield return quotes;
-        }
-        while (await timer.WaitForNextTickAsync(cancellationToken));
-    }
-
-    public async IAsyncEnumerable<UpstoxLtpResponse> LtpStreamAsync(
-        string[] instruments,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        if (instruments.Length is < 1 or > 500)
-            throw new ArgumentException("Upstox quotes require between 1 and 500 instruments per request.", nameof(instruments));
-
-        string keys = string.Join(",", instruments.Select(Uri.EscapeDataString));
-        string query = $"instrument_key={keys}";
-
-        Uri uri = new UriBuilder(brokerConfig.BaseUri)
-        {
-            Path = brokerConfig.Endpoints.GetLtpQuotes,
-            Query = query
-        }.Uri;
-
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(brokerConfig.ApiPollIntervalMs));
-
-        do
-        {
-            UpstoxLtpResponse quotes;
-
-            using (var response = await httpClient.GetAsync(uri, cancellationToken))
-            {
-                response.EnsureSuccessStatusCode();
-
-                quotes = await response.Content.ReadFromJsonAsync(UpstoxResponseJsonContext.Default.UpstoxLtpResponse, cancellationToken) ??
-                    throw new JsonException("[PLATFORM] - Invalid LTP response.");
-            }
-            yield return quotes;
-        }
-        while (await timer.WaitForNextTickAsync(cancellationToken));
-    }
-
-    public async Task OptionChainPollStream(CancellationToken cancellationToken = default)
-    {
-        throw new NotImplementedException("[PLATFORM] - Option-chain polling is not implemented.");
-    }
 
     public async Task OptionChainWsStream(
         IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
@@ -183,9 +88,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         }
     }
 
-    private static void BuildSubscriptions(
-        IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
-        List<string> instruments)
+    private static void BuildSubscriptions(IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows, List<string> instruments)
     {
         instruments.Clear();
         instruments.AddRange(optionWindows.Keys);
@@ -197,9 +100,7 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         }
     }
 
-    private static void AddStrikes(
-        List<string> instruments,
-        ReadOnlySpan<UpstoxOptionsWindow.Strike> strikes)
+    private static void AddStrikes(List<string> instruments, ReadOnlySpan<UpstoxOptionsWindow.Strike> strikes)
     {
         foreach (ref readonly var strike in strikes)
         {
@@ -211,16 +112,14 @@ internal class UpstoxDataStreams(HttpClient httpClient, BrokerOptions brokerConf
         }
     }
 
-    private async Task ManageOptionWindowsAsync(
-        IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows,
-        CancellationToken cancellationToken = default)
+    private async Task ManageOptionWindowsAsync(IReadOnlyDictionary<string, List<UpstoxOptionsWindow>> optionWindows, CancellationToken cancellationToken = default)
     {
         string[] underlyings = optionWindows.Keys.ToArray();
 
         List<string> subscribe = [];
         List<string> unsubscribe = [];
 
-        await foreach (var quotes in LtpStreamAsync(underlyings, cancellationToken))
+        await foreach (var quotes in _restClient.LtpStreamAsync(underlyings, cancellationToken: cancellationToken))
         {
             subscribe.Clear();
             unsubscribe.Clear();

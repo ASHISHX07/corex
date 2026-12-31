@@ -97,6 +97,7 @@ internal sealed record BrokerOptions
         public string PortfolioFeedEndpoint { get; set; } = string.Empty;
         public string WsPortfolioFeedAuthEndpoint { get; set; } = string.Empty;
         public string GetFundAndMarginEndpoint { get; set; } = string.Empty;
+        public string GetStaticIpsEndpoint { get; set; } = string.Empty;
         public string GetOiEndpoint { get; set; } = string.Empty;
         public string GetOiChangeEndpoint { get; set; } = string.Empty;
         public string GetMaxPainEndpoint { get; set; } = string.Empty;

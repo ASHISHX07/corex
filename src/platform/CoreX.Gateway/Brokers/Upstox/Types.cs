@@ -6,6 +6,7 @@
 [JsonSerializable(typeof(UpstoxMarketQuoteResponse))]
 [JsonSerializable(typeof(UpstoxLtpResponse))]
 [JsonSerializable(typeof(UpstoxGetFundsAndMarginV3Response))]
+[JsonSerializable(typeof(UpstoxStaticIpsResponse))]
 internal partial class UpstoxResponseJsonContext : JsonSerializerContext
 {
 }
@@ -180,7 +181,6 @@ internal sealed record UpstoxGetFundsAndMarginV3Response(
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal sealed record PledgeAvailableToTrade(
-        [property: JsonPropertyName("total")] double Total,
         [property: JsonPropertyName("margin_from_pledge")] MarginFromPledge MarginFromPledge,
         [property: JsonPropertyName("margin_used")] PledgeMarginUsed MarginUsed
     );
@@ -351,4 +351,18 @@ internal sealed class UpstoxOptionsWindow
 
         return spotPrice <= MidPoint(low - 1) ? low - 1 : low;
     }
+}
+
+internal sealed record UpstoxStaticIpsResponse(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("data")] UpstoxStaticIpsResponse.UpstoxStaticIps Data
+)
+{
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    internal sealed record UpstoxStaticIps(
+        [property: JsonPropertyName("primary_ip")] string? PrimaryIp = null,
+        [property: JsonPropertyName("secondary_ip")] string? SecondaryIp = null,
+        [property: JsonPropertyName("primary_ip_updated_at")] DateTime? PrimaryIpUpdatedAt = null,
+        [property: JsonPropertyName("secondary_ip_updated_at")] DateTime? SecondaryIpUpdatedAt = null
+    );
 }
